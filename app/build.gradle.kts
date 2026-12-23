@@ -26,6 +26,7 @@ if (Config.includeTelemetry) {
 
 android {
     namespace = "eu.kanade.tachiyomi"
+    testBuildType = "personal"
 
     defaultConfig {
         applicationId = "app.komikku"
@@ -105,6 +106,8 @@ android {
             initWith(release)
 
             applicationIdSuffix = ".personal"
+            proguardFiles("diag-rules.pro")
+            testProguardFiles("diag-test-rules.pro")
             signingConfig = debug.signingConfig
 
             matchingFallbacks.addAll(commonMatchingFallbacks)
@@ -323,6 +326,9 @@ dependencies {
 
     // String similarity
     implementation(libs.stringSimilarity)
+
+    androidTestImplementation(libs.androidx.test.junit)
+    androidTestImplementation(libs.androidx.test.espresso.core)
 
     // Tests
     testImplementation(libs.bundles.test)

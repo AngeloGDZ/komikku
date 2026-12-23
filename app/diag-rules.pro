@@ -1,0 +1,10 @@
+-keep class eu.kanade.tachiyomi.ui.reader.translation.** { *; }
+-keep class eu.kanade.tachiyomi.ui.main.MainActivity { *; }
+-keep class eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences { *; }
+-keep class tachiyomi.core.common.preference.** { *; }
+-keep class androidx.lifecycle.** { *; }
+-keep class androidx.tracing.** { *; }
+-keep class androidx.concurrent.** { *; }
+-keep class androidx.annotation.** { *; }
+-keep class androidx.core.** { *; }
+-keep class com.google.common.** { *; }
