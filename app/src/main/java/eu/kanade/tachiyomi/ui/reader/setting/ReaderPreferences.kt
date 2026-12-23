@@ -245,6 +245,14 @@ class ReaderPreferences(
     val archiveReaderMode: Preference<Int> = preferenceStore.getInt("archive_reader_mode", ArchiveReaderMode.LOAD_FROM_FILE)
     // SY <--
 
+    // KMK -->
+    /** Language to translate pages from, or empty to use the one of the source */
+    val translateFrom: Preference<String> = preferenceStore.getString("reader_translate_from", "")
+
+    /** Language to translate pages to, or empty to use the one of the device */
+    val translateTo: Preference<String> = preferenceStore.getString("reader_translate_to", "")
+    // KMK <--
+
     enum class FlashColor {
         BLACK,
         WHITE,

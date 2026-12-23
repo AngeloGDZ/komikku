@@ -99,6 +99,17 @@ android {
 
             matchingFallbacks.addAll(commonMatchingFallbacks)
         }
+        // KMK -->
+        // Own build that can be installed next to the official ones
+        create("personal") {
+            initWith(release)
+
+            applicationIdSuffix = ".personal"
+            signingConfig = debug.signingConfig
+
+            matchingFallbacks.addAll(commonMatchingFallbacks)
+        }
+        // KMK <--
     }
 
     sourceSets {
@@ -300,6 +311,7 @@ dependencies {
     implementation(libs.haze)
     implementation(libs.composeColorPicker)
     implementation(projects.flagkit)
+    implementation(libs.bundles.mlkit)
     // KMK <--
 
     // Logging

@@ -72,6 +72,7 @@ import eu.kanade.presentation.reader.OrientationSelectDialog
 import eu.kanade.presentation.reader.ReaderContentOverlay
 import eu.kanade.presentation.reader.ReaderPageActionsDialog
 import eu.kanade.presentation.reader.ReaderPageIndicator
+import eu.kanade.presentation.reader.ReaderTranslationOverlay
 import eu.kanade.presentation.reader.ReadingModeSelectDialog
 import eu.kanade.presentation.reader.appbars.NavBarType
 import eu.kanade.presentation.reader.appbars.ReaderAppBars
@@ -99,6 +100,7 @@ import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsScreenModel
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
+import eu.kanade.tachiyomi.ui.reader.translation.ReaderTranslationController
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
 import eu.kanade.tachiyomi.ui.reader.viewer.pager.PagerConfig
 import eu.kanade.tachiyomi.ui.reader.viewer.pager.PagerViewer
@@ -197,6 +199,17 @@ class ReaderActivity : BaseActivity() {
     private val windowInsetsController by lazy { WindowInsetsControllerCompat(window, window.decorView) }
 
     private var loadingIndicator: ReaderProgressIndicator? = null
+
+    // KMK -->
+    private val translationController by lazy {
+        ReaderTranslationController(
+            scope = lifecycleScope,
+            window = window,
+            preferences = readerPreferences,
+            mangaLanguage = { viewModel.getSource()?.lang },
+        )
+    }
+    // KMK <--
 
     var isScrollingThroughPages = false
         private set
@@ -335,7 +348,10 @@ class ReaderActivity : BaseActivity() {
             }
 
             Box(modifier = Modifier.fillMaxSize()) {
-                if (!state.menuVisible && showPageNumber) {
+                // KMK -->
+                val translation = translationController.state
+                // KMK <--
+                if (!state.menuVisible && showPageNumber && /* KMK --> */ translation == null /* KMK <-- */) {
                     ReaderPageIndicator(
                         // SY -->
                         currentPage = state.currentPageText,
@@ -350,6 +366,29 @@ class ReaderActivity : BaseActivity() {
                 ContentOverlay(state = state)
 
                 AppBars(state = state)
+
+                // KMK -->
+                if (translation != null) {
+                    val translateFrom by readerPreferences.translateFrom.collectAsState()
+                    val translateTo by readerPreferences.translateTo.collectAsState()
+                    ReaderTranslationOverlay(
+                        state = translation,
+                        sourceLanguage = remember(translateFrom, state.manga) { translationController.sourceLanguage },
+                        targetLanguage = remember(translateTo) { translationController.targetLanguage },
+                        isSourceAutomatic = translateFrom.isEmpty(),
+                        onSelectSource = {
+                            readerPreferences.translateFrom.set(it)
+                            translationController.retry()
+                        },
+                        onSelectTarget = {
+                            readerPreferences.translateTo.set(it)
+                            translationController.retry()
+                        },
+                        onDownload = { translationController.retry(allowDownload = true) },
+                        onDismiss = translationController::dismiss,
+                    )
+                }
+                // KMK <--
             }
 
             // KMK -->
@@ -605,6 +644,9 @@ class ReaderActivity : BaseActivity() {
      * Dispatches a key event. If the viewer doesn't handle it, call the default implementation.
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // KMK -->
+        if (event.keyCode != KeyEvent.KEYCODE_BACK) translationController.dismiss()
+        // KMK <--
         val handled = viewModel.state.value.viewer?.handleKeyEvent(event) ?: false
         return handled || super.dispatchKeyEvent(event)
     }
@@ -614,6 +656,9 @@ class ReaderActivity : BaseActivity() {
      * implementation.
      */
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        // KMK -->
+        if (event.action == MotionEvent.ACTION_SCROLL) translationController.dismiss()
+        // KMK <--
         val handled = viewModel.state.value.viewer?.handleGenericMotionEvent(event) ?: false
         return handled || super.dispatchGenericMotionEvent(event)
     }
@@ -757,10 +802,20 @@ class ReaderActivity : BaseActivity() {
             },
             onClickShiftPage = ::shiftDoublePages,
             // SY <--
+            // KMK -->
+            onClickTranslate = ::translatePage,
+            // KMK <--
         )
     }
 
     // KMK -->
+    private fun translatePage() {
+        // The page can't move under the translation
+        viewModel.toggleAutoScroll(false)
+        hideMenu()
+        translationController.start(binding.readerContainer)
+    }
+
     @Composable
     private fun seedColorState(): ComposeColor? {
         val state by viewModel.state.collectAsState()
