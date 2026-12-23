@@ -29,10 +29,13 @@ jobs:
           sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
           ./gradlew --stop
+          export ANDROID_USER_HOME="$HOME/.android" ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          trap 'echo "=== EMU"; tail -40 emu.log' EXIT
           img="system-images;android-34;${{ matrix.image }};x86_64"
-          yes | sdkmanager "emulator" "platform-tools" "$img" > /dev/null
+          (yes || true) | sdkmanager "emulator" "platform-tools" "$img" | tail -3
           echo no | avdmanager create avd -n t -k "$img" -d pixel_5
-          emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > emu.log 2>&1 &
+          emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 -no-metrics > emu.log 2>&1 &
           timeout 300 adb wait-for-device
           for i in $(seq 1 100); do [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 3; done
           sleep 15
