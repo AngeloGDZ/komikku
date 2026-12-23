@@ -172,7 +172,17 @@ private fun StatusContent(
                 Text(text = stringResource(MR.strings.action_download))
             }
         }
-        is ReaderTranslationState.Message -> Text(text = stringResource(state.text), modifier = textModifier)
+        is ReaderTranslationState.Message -> Column(modifier = textModifier) {
+            Text(text = stringResource(state.text))
+            state.detail?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 4,
+                )
+            }
+        }
         is ReaderTranslationState.Translated -> if (selected != null) {
             Column(modifier = textModifier) {
                 Text(

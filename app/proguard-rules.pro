@@ -12,6 +12,14 @@
 }
 # KMK <--
 
+# KMK -->
+# ML Kit creates its registrars by reflection. Its own rule keeps the classes but R8 full mode still removes their
+# constructors, and without them no text recognizer can be created
+-keep class * implements com.google.firebase.components.ComponentRegistrar {
+    <init>();
+}
+# KMK <--
+
 # Keep common dependencies used in extensions
 -keep,allowoptimization class androidx.preference.** { public protected *; }
 -keep,allowoptimization class kotlin.** { public protected *; }

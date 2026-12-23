@@ -31,7 +31,7 @@ sealed interface ReaderTranslationState {
     data object Working : ReaderTranslationState
     data object Downloading : ReaderTranslationState
     data object ModelsNeeded : ReaderTranslationState
-    data class Message(val text: StringResource) : ReaderTranslationState
+    data class Message(val text: StringResource, val detail: String? = null) : ReaderTranslationState
     data class Translated(val regions: List<TranslatedRegion>, val width: Int, val height: Int) : ReaderTranslationState
 }
 
@@ -105,6 +105,7 @@ class ReaderTranslationController(
                     } else {
                         KMR.strings.reader_translate_error
                     },
+                    detail = "${e.javaClass.simpleName}: ${e.message}",
                 )
             }
         }
