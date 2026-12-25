@@ -106,8 +106,10 @@ android {
             initWith(release)
 
             applicationIdSuffix = ".personal"
-            proguardFiles("diag-rules.pro")
-            testProguardFiles("diag-test-rules.pro")
+            versionNameSuffix = "-personal.4"
+            // Shrinking removes code that ML Kit only reaches by reflection, which breaks the page translation
+            isMinifyEnabled = false
+            isShrinkResources = false
             signingConfig = debug.signingConfig
 
             matchingFallbacks.addAll(commonMatchingFallbacks)
