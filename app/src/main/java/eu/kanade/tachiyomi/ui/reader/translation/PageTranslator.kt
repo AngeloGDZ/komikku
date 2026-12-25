@@ -1,11 +1,6 @@
 package eu.kanade.tachiyomi.ui.reader.translation
 
 import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Matrix
-import android.graphics.Paint
-import androidx.core.graphics.createBitmap
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.common.model.RemoteModelManager
@@ -25,80 +20,22 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
-import kotlin.math.max
-import kotlin.math.sqrt
 
-/**
- * Finds and translates the text of an image. Both steps run on the device, only the language models are downloaded.
- *
- * @param pageScale how much to enlarge the page to find the text, since small lettering is misread or missed
- * @param lineHeight height in pixels that the lines of a bubble are enlarged to for a second reading, 0 to read once
- */
-class PageTranslator(
-    private val pageScale: Float = 2f,
-    private val lineHeight: Int = 48,
-) {
+/** Finds and translates the text of an image. Both steps run on the device, only the language models are downloaded. */
+class PageTranslator {
 
     suspend fun recognize(bitmap: Bitmap, language: String): List<TextRegion> {
-        val page = TextBox(0, 0, bitmap.width, bitmap.height)
-        val scale = pageScale.coerceAtMost(sqrt(MAX_PIXELS / (page.width.toFloat() * page.height))).coerceAtLeast(1f)
-        return recognizerFor(language).use { recognizer ->
-            val regions = recognizer.read(bitmap, page, scale)
-                .mapNotNull { TranslationLayout.regionOf(it, language) }
-                .let(TranslationLayout::merge)
-            // Only the Latin recognizer gains from it
-            if (lineHeight <= 0 || language in ownScriptLanguages) return@use regions
-
-            regions.map { region ->
-                val margin = region.thickness
-                val area = TextBox(
-                    region.box.left - margin,
-                    region.box.top - margin,
-                    region.box.right + margin,
-                    region.box.bottom + margin,
-                )
-                val lines = recognizer
-                    .read(bitmap, area, (lineHeight.toFloat() / region.thickness).coerceIn(1f, MAX_REGION_SCALE))
-                    .flatten()
-                TranslationLayout.reread(region, lines)
-            }
-        }
-    }
-
-    /** Lines of each block found in the [area] of the [bitmap], in coordinates of the bitmap. */
-    private suspend fun TextRecognizer.read(bitmap: Bitmap, area: TextBox, scale: Float): List<List<TextLine>> {
-        val image = withContext(Dispatchers.Default) { enlarge(bitmap, area, scale) }
-        return process(InputImage.fromBitmap(image, 0)).await().textBlocks.map { block ->
-            block.lines.mapNotNull { line ->
-                line.boundingBox?.let {
-                    TextLine(
-                        line.text,
-                        TextBox(
-                            area.left + (it.left / scale).toInt(),
-                            area.top + (it.top / scale).toInt(),
-                            area.left + (it.right / scale).toInt(),
-                            area.top + (it.bottom / scale).toInt(),
-                        ),
-                    )
+        val result = recognizerFor(language).use { it.process(InputImage.fromBitmap(bitmap, 0)).await() }
+        return withContext(Dispatchers.Default) {
+            result.textBlocks
+                .mapNotNull { block ->
+                    val lines = block.lines.mapNotNull { line ->
+                        line.boundingBox?.let { TextLine(line.text, TextBox(it.left, it.top, it.right, it.bottom)) }
+                    }
+                    TranslationLayout.regionOf(lines, language)
                 }
-            }
+                .let(TranslationLayout::merge)
         }
-    }
-
-    private fun enlarge(bitmap: Bitmap, area: TextBox, scale: Float): Bitmap {
-        val image = createBitmap(
-            max(MIN_IMAGE_SIZE, (area.width * scale).toInt()),
-            max(MIN_IMAGE_SIZE, (area.height * scale).toInt()),
-        )
-        val matrix = Matrix().apply {
-            postTranslate(-area.left.toFloat(), -area.top.toFloat())
-            postScale(scale, scale)
-        }
-        Canvas(image).apply {
-            drawColor(Color.WHITE)
-            drawBitmap(bitmap, matrix, Paint(Paint.FILTER_BITMAP_FLAG))
-        }
-        return image
     }
 
     suspend fun areModelsDownloaded(source: String, target: String): Boolean {
@@ -141,14 +78,6 @@ class PageTranslator(
     }
 
     companion object {
-        /** The recognizer doesn't accept images smaller than this */
-        private const val MIN_IMAGE_SIZE = 32
-        private const val MAX_PIXELS = 12_000_000f
-        private const val MAX_REGION_SCALE = 5f
-
-        private val ownScriptLanguages =
-            setOf(TranslateLanguage.JAPANESE, TranslateLanguage.CHINESE, TranslateLanguage.KOREAN)
-
         /** Languages that can be both read from an image and translated. */
         val sourceLanguages = listOf(
             TranslateLanguage.ENGLISH,

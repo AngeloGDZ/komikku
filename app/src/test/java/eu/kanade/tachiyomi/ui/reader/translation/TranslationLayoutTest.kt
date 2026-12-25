@@ -40,15 +40,6 @@ class TranslationLayoutTest {
     }
 
     @Test
-    fun `second reading replaces the first unless it lost text`() {
-        val first = region("en", line("PR0BLFM HERE", 100, 100, 300, 130))
-        val better = line("PROBLEM HERE", 101, 101, 299, 129)
-        val neighbour = line("OTHER", 100, 140, 300, 160)
-        assertEquals(listOf(better), TranslationLayout.reread(first, listOf(better, neighbour)).lines)
-        assertEquals(first, TranslationLayout.reread(first, listOf(line("PRO", 101, 101, 150, 129))))
-    }
-
-    @Test
     fun `leaves mixed case alone`() {
         assertEquals("Hello Tokyo", TranslationLayout.toSentenceCase("Hello Tokyo", "en"))
     }
