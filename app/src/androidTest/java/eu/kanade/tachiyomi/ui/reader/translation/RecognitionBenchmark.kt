@@ -3,7 +3,6 @@ package eu.kanade.tachiyomi.ui.reader.translation
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
@@ -15,13 +14,11 @@ import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import org.junit.runner.RunWith
-import kotlin.math.max
 import kotlin.math.min
 
 /** Compares ways of preparing a page for the recognizer, on invented dialogue in several comic typefaces. */
 @RunWith(AndroidJUnit4::class)
 class RecognitionBenchmark {
-    private val translator = PageTranslator()
     private val fonts =
         listOf("comic-neue", "bangers", "patrick-hand-sc", "permanent-marker", "walter-turncoat", "short-stack")
     private val sizes = listOf(17f, 21f, 27f)
@@ -70,53 +67,6 @@ class RecognitionBenchmark {
         return Bitmap.createScaledBitmap(big, 1080, 2400, true) to cells
     }
 
-    private fun scaled(source: Bitmap, box: TextBox, margin: Int, scale: Float): Bitmap {
-        val width = ((box.width + margin * 2) * scale).toInt()
-        val height = ((box.height + margin * 2) * scale).toInt()
-        val result = Bitmap.createBitmap(max(32, width), max(32, height), Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(result)
-        canvas.drawColor(Color.WHITE)
-        val matrix = Matrix().apply {
-            postTranslate((margin - box.left).toFloat(), (margin - box.top).toFloat())
-            postScale(scale, scale)
-        }
-        canvas.drawBitmap(source, matrix, Paint(Paint.FILTER_BITMAP_FLAG))
-        return result
-    }
-
-    private fun move(regions: List<TextRegion>, dx: Int, dy: Int, scale: Float) = regions.flatMap { it.lines }.map {
-        TextLine(
-            it.text,
-            TextBox(
-                (it.box.left / scale).toInt() + dx,
-                (it.box.top / scale).toInt() + dy,
-                (it.box.right / scale).toInt() + dx,
-                (it.box.bottom / scale).toInt() + dy,
-            ),
-        )
-    }
-
-    private suspend fun whole(page: Bitmap, scale: Float): List<TextLine> {
-        val all = TextBox(0, 0, page.width, page.height)
-        val image = if (scale == 1f) page else scaled(page, all, 0, scale)
-        return move(translator.recognize(image, "en"), 0, 0, scale)
-    }
-
-    private suspend fun crops(page: Bitmap, first: Float, target: Float): List<TextLine> {
-        val lines = whole(page, first)
-        val regions = TranslationLayout.merge(lines.mapNotNull { TranslationLayout.regionOf(listOf(it), "en") })
-        return regions.flatMap { region ->
-            val margin = region.thickness
-            val scale = (target / region.thickness).coerceIn(1f, 5f)
-            move(
-                translator.recognize(scaled(page, region.box, margin, scale), "en"),
-                region.box.left - margin,
-                region.box.top - margin,
-                scale,
-            )
-        }
-    }
-
     private fun clean(text: String) = text.uppercase().filter { it.isLetterOrDigit() }
 
     private fun distance(a: String, b: String): Int {
@@ -138,22 +88,17 @@ class RecognitionBenchmark {
     @Test
     fun compare() = runBlocking {
         val pages = List(3) { page(it) }
-        val variants = linkedMapOf<String, suspend (Bitmap) -> List<TextLine>>(
-            "1x" to { whole(it, 1f) },
-            "1.5x" to { whole(it, 1.5f) },
-            "2x" to { whole(it, 2f) },
-            "3x" to { whole(it, 3f) },
-            "1x+crop32" to { crops(it, 1f, 32f) },
-            "1x+crop48" to { crops(it, 1f, 48f) },
-            "1x+crop64" to { crops(it, 1f, 64f) },
-            "2x+crop32" to { crops(it, 2f, 32f) },
-            "2x+crop48" to { crops(it, 2f, 48f) },
+        val variants = linkedMapOf(
+            "before" to PageTranslator(1f, 0),
+            "2x" to PageTranslator(2f, 0),
+            "1x+again" to PageTranslator(1f, 48),
+            "2x+again" to PageTranslator(2f, 48),
         )
         variants.forEach { (name, read) ->
             val errors = mutableMapOf<String, Int>()
             val totals = mutableMapOf<String, Int>()
             val start = SystemClock.elapsedRealtime()
-            val results = pages.map { (bitmap, _) -> read(bitmap) }
+            val results = pages.map { (bitmap, _) -> read.recognize(bitmap, "en").flatMap { it.lines } }
             val time = SystemClock.elapsedRealtime() - start
             pages.forEachIndexed { index, (_, cells) ->
                 cells.forEach { cell ->
