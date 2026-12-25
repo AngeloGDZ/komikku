@@ -33,6 +33,22 @@ class TranslationLayoutTest {
     }
 
     @Test
+    fun `fixes digits read inside words`() {
+        val region = region("en", line("NOT A PR0BLEM", 0, 0, 100, 20), line("THAT ONLy", 0, 22, 100, 42))
+        assertEquals("Not a problem that only", TranslationLayout.textOf(region, "en"))
+        assertEquals("In 2015", TranslationLayout.fixLookalikes("In 2015"))
+    }
+
+    @Test
+    fun `second reading replaces the first unless it lost text`() {
+        val first = region("en", line("PR0BLFM HERE", 100, 100, 300, 130))
+        val better = line("PROBLEM HERE", 101, 101, 299, 129)
+        val neighbour = line("OTHER", 100, 140, 300, 160)
+        assertEquals(listOf(better), TranslationLayout.reread(first, listOf(better, neighbour)).lines)
+        assertEquals(first, TranslationLayout.reread(first, listOf(line("PRO", 101, 101, 150, 129))))
+    }
+
+    @Test
     fun `leaves mixed case alone`() {
         assertEquals("Hello Tokyo", TranslationLayout.toSentenceCase("Hello Tokyo", "en"))
     }

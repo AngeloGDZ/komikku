@@ -266,8 +266,8 @@ private fun TranslationLabels(
 
         val density = LocalDensity.current
         val measurer = rememberTextMeasurer(cacheSize = 0)
-        val textColor = MaterialTheme.colorScheme.onPrimaryContainer
-        val labelColor = MaterialTheme.colorScheme.primaryContainer
+        val textColor = MaterialTheme.colorScheme.onSurface
+        val labelColor = MaterialTheme.colorScheme.surface
         val lineColor = MaterialTheme.colorScheme.primary
         val style = MaterialTheme.typography.bodySmall.copy(color = textColor)
         val padding = with(density) { 6.dp.roundToPx() }

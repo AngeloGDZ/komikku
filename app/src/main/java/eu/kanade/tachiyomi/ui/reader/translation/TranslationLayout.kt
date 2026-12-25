@@ -41,8 +41,11 @@ object TranslationLayout {
     private const val MERGE_GAP = 0.6f
     private const val MERGE_OVERLAP = 0.5f
     private const val MAX_THICKNESS_RATIO = 1.6f
-    private const val UPPERCASE_RATIO = 0.8f
+    private const val UPPERCASE_RATIO = 0.5f
+    private const val REREAD_MIN_LETTERS = 0.8f
     private val unspacedLanguages = setOf("ja", "zh")
+    private val digitsInWord = Regex("(?<=\\p{L})[01568](?=\\p{L})")
+    private val lookalikes = mapOf("0" to "O", "1" to "I", "5" to "S", "6" to "G", "8" to "B")
 
     fun regionOf(lines: List<TextLine>, language: String): TextRegion? {
         val valid = lines.filter { it.text.isNotBlank() && it.box.width > 0 && it.box.height > 0 }
@@ -81,6 +84,25 @@ object TranslationLayout {
         return aligned >= shortest * MERGE_OVERLAP && gap <= thin * MERGE_GAP
     }
 
+    /** The [region] with the text of a second reading, unless that one found clearly less. */
+    fun reread(region: TextRegion, lines: List<TextLine>): TextRegion {
+        // The margin around the region may show part of its neighbours
+        val inside = lines.filter {
+            val x = (it.box.left + it.box.right) / 2
+            val y = (it.box.top + it.box.bottom) / 2
+            x in region.box.left..region.box.right && y in region.box.top..region.box.bottom
+        }
+        fun letters(lines: List<TextLine>) = lines.sumOf { line -> line.text.count { it.isLetter() } }
+        return if (inside.isEmpty() || letters(inside) < letters(region.lines) * REREAD_MIN_LETTERS) {
+            region
+        } else {
+            TextRegion(inside, region.vertical)
+        }
+    }
+
+    /** Digits between letters are misread letters, as in `PR0BLEM`. */
+    fun fixLookalikes(text: String) = text.replace(digitsInWord) { lookalikes.getValue(it.value) }
+
     /** Text of the region in reading order, ready for the translator, or null if it isn't worth translating. */
     fun textOf(region: TextRegion, language: String): String? {
         val lines = if (region.vertical) {
@@ -105,7 +127,7 @@ object TranslationLayout {
         }
         val letters = text.count { it.isLetter() }
         val minimum = if (language in unspacedLanguages || language == "ko") 1 else 2
-        return if (letters < minimum) null else toSentenceCase(text, language)
+        return if (letters < minimum) null else toSentenceCase(fixLookalikes(text), language)
     }
 
     /** Comics are usually lettered in capitals, which translation models handle badly. */
