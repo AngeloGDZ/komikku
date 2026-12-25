@@ -255,4 +255,15 @@
     <string name="reader_translate_error">The page couldn\'t be translated.</string>
     <string name="reader_translate_error_download">The languages couldn\'t be downloaded. Check your connection.</string>
     <string name="reader_translate_error_capture">The page couldn\'t be read from the screen.</string>
+    <string name="reader_translate_by_deepl">Translated by DeepL</string>
+    <string name="reader_translate_by_device">Translated on the device</string>
+    <string name="reader_translate_deepl_key_rejected">DeepL rejected the key. Check it in the reader settings.</string>
+    <string name="reader_translate_deepl_quota">The DeepL allowance is used up.</string>
+    <string name="reader_translate_deepl_unavailable">DeepL couldn\'t be used. Check your connection.</string>
+    <string name="pref_category_reader_translation">Page translation</string>
+    <string name="pref_deepl_key">DeepL API key</string>
+    <string name="pref_deepl_key_missing">Not set. Pages are translated on the device.</string>
+    <string name="pref_deepl_key_saved">Saved on this device</string>
+    <string name="pref_use_deepl">Translate with DeepL</string>
+    <string name="pref_use_deepl_summary">Sends the text of the page to DeepL. When it fails or this is off, pages are translated on the device.</string>
 </resources>

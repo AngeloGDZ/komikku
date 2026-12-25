@@ -12,9 +12,11 @@ import androidx.test.platform.app.InstrumentationRegistry
 import eu.kanade.tachiyomi.ui.main.MainActivity
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import tachiyomi.i18n.kmk.KMR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
@@ -60,7 +62,7 @@ class TranslationOnDeviceTest {
     fun translatesEnglish() {
         val regions = stage("recognize") { translator.recognize(page("I DON'T KNOW", "WHERE HE WENT!"), "en") }
         stage("models") { translator.areModelsDownloaded("en", "es") }
-        val result = stage("translate") { translator.translate(regions, "en", "es") }
+        val result = stage("translate") { translator.translate(TranslationLayout.textsOf(regions, "en").map { it.text }, "en", "es") }
         assertTrue(result.isNotEmpty())
     }
 
@@ -73,13 +75,15 @@ class TranslationOnDeviceTest {
         Thread.sleep(8000)
         val preferences = Injekt.get<ReaderPreferences>()
         preferences.translateTo.set("es")
+        // DeepL rejects it, so this also covers the way back to the device
+        preferences.deepLKey.set("not-a-key")
         lateinit var controller: ReaderTranslationController
         fun waitFor(): ReaderTranslationState? {
             repeat(120) {
                 Thread.sleep(1000)
                 val state = controller.state
                 if (state is ReaderTranslationState.Message || state is ReaderTranslationState.Translated ||
-                    state == ReaderTranslationState.ModelsNeeded
+                    state is ReaderTranslationState.ModelsNeeded
                 ) {
                     return state
                 }
@@ -92,13 +96,14 @@ class TranslationOnDeviceTest {
         }
         var state = waitFor()
         Log.i(TAG, "screen first: $state")
-        if (state == ReaderTranslationState.ModelsNeeded) {
+        if (state is ReaderTranslationState.ModelsNeeded) {
             instrumentation.runOnMainSync { controller.retry(allowDownload = true) }
             Thread.sleep(500)
             state = waitFor()
         }
         Log.i(TAG, "screen final: $state")
         assertTrue(state is ReaderTranslationState.Translated)
+        assertEquals(KMR.strings.reader_translate_deepl_key_rejected, (state as ReaderTranslationState.Translated).notice)
     }
 
     private companion object {

@@ -34,6 +34,9 @@ data class TextRegion(val lines: List<TextLine>, val vertical: Boolean) {
     val thickness: Int = lines.map { if (vertical) it.box.width else it.box.height }.sorted()[lines.size / 2]
 }
 
+/** Text of a region, ready for a translator. */
+data class PageText(val text: String, val source: TextBox)
+
 data class TranslatedRegion(val original: String, val translated: String, val source: TextBox)
 
 object TranslationLayout {
@@ -42,7 +45,6 @@ object TranslationLayout {
     private const val MERGE_OVERLAP = 0.5f
     private const val MAX_THICKNESS_RATIO = 1.6f
     private const val UPPERCASE_RATIO = 0.5f
-    private const val REREAD_MIN_LETTERS = 0.8f
     private val unspacedLanguages = setOf("ja", "zh")
     private val digitsInWord = Regex("(?<=\\p{L})[01568](?=\\p{L})")
     private val lookalikes = mapOf("0" to "O", "1" to "I", "5" to "S", "6" to "G", "8" to "B")
@@ -84,24 +86,17 @@ object TranslationLayout {
         return aligned >= shortest * MERGE_OVERLAP && gap <= thin * MERGE_GAP
     }
 
-    /** The [region] with the text of a second reading, unless that one found clearly less. */
-    fun reread(region: TextRegion, lines: List<TextLine>): TextRegion {
-        // The margin around the region may show part of its neighbours
-        val inside = lines.filter {
-            val x = (it.box.left + it.box.right) / 2
-            val y = (it.box.top + it.box.bottom) / 2
-            x in region.box.left..region.box.right && y in region.box.top..region.box.bottom
-        }
-        fun letters(lines: List<TextLine>) = lines.sumOf { line -> line.text.count { it.isLetter() } }
-        return if (inside.isEmpty() || letters(inside) < letters(region.lines) * REREAD_MIN_LETTERS) {
-            region
-        } else {
-            TextRegion(inside, region.vertical)
-        }
-    }
-
     /** Digits between letters are misread letters, as in `PR0BLEM`. */
     fun fixLookalikes(text: String) = text.replace(digitsInWord) { lookalikes.getValue(it.value) }
+
+    fun textsOf(regions: List<TextRegion>, language: String): List<PageText> =
+        regions.sortedBy { it.box.top }
+            .mapNotNull { region -> textOf(region, language)?.let { PageText(it, region.box) } }
+
+    /** Names and sound effects come back unchanged, a label would only cover the art. */
+    fun labelsOf(texts: List<PageText>, translations: List<String>): List<TranslatedRegion> =
+        texts.zip(translations) { text, translation -> TranslatedRegion(text.text, translation.trim(), text.source) }
+            .filterNot { it.translated.isEmpty() || it.translated.equals(it.original, ignoreCase = true) }
 
     /** Text of the region in reading order, ready for the translator, or null if it isn't worth translating. */
     fun textOf(region: TextRegion, language: String): String? {

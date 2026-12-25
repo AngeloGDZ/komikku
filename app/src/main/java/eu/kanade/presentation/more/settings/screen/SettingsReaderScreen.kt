@@ -110,6 +110,9 @@ object SettingsReaderScreen : SearchableSettings {
             // SY <--
             getNavigationGroup(readerPreferences = readerPref),
             getActionsGroup(readerPreferences = readerPref),
+            // KMK -->
+            getTranslationGroup(readerPreferences = readerPref),
+            // KMK <--
             // SY -->
             getPageDownloadingGroup(readerPreferences = readerPref),
             getForkSettingsGroup(readerPreferences = readerPref),
@@ -610,6 +613,32 @@ object SettingsReaderScreen : SearchableSettings {
             ),
         )
     }
+
+    // KMK -->
+    @Composable
+    private fun getTranslationGroup(readerPreferences: ReaderPreferences): Preference.PreferenceGroup {
+        val key by readerPreferences.deepLKey.collectAsState()
+        return Preference.PreferenceGroup(
+            title = stringResource(KMR.strings.pref_category_reader_translation),
+            preferenceItems = persistentListOf(
+                Preference.PreferenceItem.EditTextPreference(
+                    preference = readerPreferences.deepLKey,
+                    title = stringResource(KMR.strings.pref_deepl_key),
+                    // The key itself stays out of sight
+                    subtitle = stringResource(
+                        if (key.isBlank()) KMR.strings.pref_deepl_key_missing else KMR.strings.pref_deepl_key_saved,
+                    ),
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = readerPreferences.useDeepL,
+                    title = stringResource(KMR.strings.pref_use_deepl),
+                    subtitle = stringResource(KMR.strings.pref_use_deepl_summary),
+                    enabled = key.isNotBlank(),
+                ),
+            ),
+        )
+    }
+    // KMK <--
 
     @Composable
     private fun getForkSettingsGroup(readerPreferences: ReaderPreferences): Preference.PreferenceGroup {
