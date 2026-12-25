@@ -34,6 +34,9 @@ data class TextRegion(val lines: List<TextLine>, val vertical: Boolean) {
     val thickness: Int = lines.map { if (vertical) it.box.width else it.box.height }.sorted()[lines.size / 2]
 }
 
+/** Text of a region, ready for a translator. */
+data class PageText(val text: String, val source: TextBox)
+
 data class TranslatedRegion(val original: String, val translated: String, val source: TextBox)
 
 object TranslationLayout {
@@ -85,6 +88,15 @@ object TranslationLayout {
 
     /** Digits between letters are misread letters, as in `PR0BLEM`. */
     fun fixLookalikes(text: String) = text.replace(digitsInWord) { lookalikes.getValue(it.value) }
+
+    fun textsOf(regions: List<TextRegion>, language: String): List<PageText> =
+        regions.sortedBy { it.box.top }
+            .mapNotNull { region -> textOf(region, language)?.let { PageText(it, region.box) } }
+
+    /** Names and sound effects come back unchanged, a label would only cover the art. */
+    fun labelsOf(texts: List<PageText>, translations: List<String>): List<TranslatedRegion> =
+        texts.zip(translations) { text, translation -> TranslatedRegion(text.text, translation.trim(), text.source) }
+            .filterNot { it.translated.isEmpty() || it.translated.equals(it.original, ignoreCase = true) }
 
     /** Text of the region in reading order, ready for the translator, or null if it isn't worth translating. */
     fun textOf(region: TextRegion, language: String): String? {

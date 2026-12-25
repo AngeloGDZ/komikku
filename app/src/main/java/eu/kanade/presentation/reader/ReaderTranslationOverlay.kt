@@ -163,10 +163,11 @@ private fun StatusContent(
                 ),
             )
         }
-        ReaderTranslationState.ModelsNeeded -> Column(
+        is ReaderTranslationState.ModelsNeeded -> Column(
             modifier = textModifier,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            state.notice?.let { Text(text = stringResource(it)) }
             Text(text = stringResource(KMR.strings.reader_translate_models_needed))
             Button(onClick = onDownload) {
                 Text(text = stringResource(MR.strings.action_download))
@@ -191,6 +192,23 @@ private fun StatusContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(text = selected.translated, style = MaterialTheme.typography.bodyMedium)
+            }
+        } else {
+            Column(modifier = textModifier) {
+                state.notice?.let {
+                    Text(text = stringResource(it), style = MaterialTheme.typography.bodySmall)
+                }
+                Text(
+                    text = stringResource(
+                        if (state.byDeepL) {
+                            KMR.strings.reader_translate_by_deepl
+                        } else {
+                            KMR.strings.reader_translate_by_device
+                        },
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
         ReaderTranslationState.Capturing -> Unit

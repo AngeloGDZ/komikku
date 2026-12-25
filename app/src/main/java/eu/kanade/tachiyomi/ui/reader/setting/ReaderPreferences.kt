@@ -251,6 +251,11 @@ class ReaderPreferences(
 
     /** Language to translate pages to, or empty to use the one of the device */
     val translateTo: Preference<String> = preferenceStore.getString("reader_translate_to", "")
+
+    /** Private, so that backups leave it out unless the user asks for them */
+    val deepLKey: Preference<String> = preferenceStore.getString(Preference.privateKey("reader_deepl_key"), "")
+
+    val useDeepL: Preference<Boolean> = preferenceStore.getBoolean("reader_use_deepl", true)
     // KMK <--
 
     enum class FlashColor {

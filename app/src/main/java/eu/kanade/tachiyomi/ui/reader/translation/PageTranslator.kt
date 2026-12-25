@@ -46,21 +46,15 @@ class PageTranslator {
             .all { manager.isModelDownloaded(TranslateRemoteModel.Builder(it).build()).await() }
     }
 
-    /** Downloads the models that are missing and translates the [regions]. */
-    suspend fun translate(regions: List<TextRegion>, source: String, target: String): List<TranslatedRegion> {
+    /** Downloads the models that are missing and translates the [texts]. */
+    suspend fun translate(texts: List<String>, source: String, target: String): List<String> {
         val options = TranslatorOptions.Builder()
             .setSourceLanguage(source)
             .setTargetLanguage(target)
             .build()
         return Translation.getClient(options).use { translator ->
             translator.downloadModelIfNeeded(DownloadConditions.Builder().build()).await()
-            regions.mapNotNull { region ->
-                val original = TranslationLayout.textOf(region, source) ?: return@mapNotNull null
-                val translated = translator.translate(original).await().trim()
-                // Names and sound effects come back unchanged, a label would only cover the art
-                if (translated.isEmpty() || translated.equals(original, ignoreCase = true)) return@mapNotNull null
-                TranslatedRegion(original, translated, region.box)
-            }
+            texts.map { translator.translate(it).await() }
         }
     }
 

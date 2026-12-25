@@ -71,4 +71,4 @@ jobs:
         run: ./gradlew spotlessCheck
 
       - name: Run translation tests
-        run: ./gradlew :app:testDebugUnitTest --tests '*TranslationLayoutTest'
+        run: ./gradlew :app:testDebugUnitTest --tests 'eu.kanade.tachiyomi.ui.reader.translation.*'
