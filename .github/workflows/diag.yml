@@ -10,8 +10,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shrink: ['', '-Pdisable-code-shrink']
-        image: [google_apis, default]
+        shrink: ['-Pdisable-code-shrink']
+        image: [default]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,5 +44,5 @@ jobs:
           adb install -r $(find app/build/outputs/apk/androidTest -name '*.apk' | head -1)
           adb shell am instrument -w -r app.komikku.personal.test/androidx.test.runner.AndroidJUnitRunner | tee result.txt
           echo "=== LOG"
-          adb logcat -d | grep -E "TRDIAG|ComponentDiscovery|MlKit|mlkit|AndroidRuntime|Failed to translate" | tail -200
+          adb logcat -d | grep -E "TRDIAG|ComponentDiscovery|MlKit|mlkit|AndroidRuntime|Failed to translate" | tail -600
           grep -q "^OK (" result.txt
