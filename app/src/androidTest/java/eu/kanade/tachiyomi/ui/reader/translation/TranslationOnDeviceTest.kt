@@ -75,8 +75,8 @@ class TranslationOnDeviceTest {
         Thread.sleep(8000)
         val preferences = Injekt.get<ReaderPreferences>()
         preferences.translateTo.set("es")
-        // DeepL rejects it, so this also covers the way back to the device
-        preferences.deepLKey.set("not-a-key")
+        // Gemini rejects it, so this also covers the way back to the device
+        preferences.geminiKey.set("not-a-key")
         lateinit var controller: ReaderTranslationController
         fun waitFor(): ReaderTranslationState? {
             repeat(120) {
@@ -103,7 +103,7 @@ class TranslationOnDeviceTest {
         }
         Log.i(TAG, "screen final: $state")
         assertTrue(state is ReaderTranslationState.Translated)
-        assertEquals(KMR.strings.reader_translate_deepl_key_rejected, (state as ReaderTranslationState.Translated).notice)
+        assertEquals(KMR.strings.reader_translate_key_rejected, (state as ReaderTranslationState.Translated).notice?.text)
     }
 
     private companion object {
