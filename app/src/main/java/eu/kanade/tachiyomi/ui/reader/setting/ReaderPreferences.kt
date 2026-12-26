@@ -258,6 +258,9 @@ class ReaderPreferences(
 
     val geminiKey: Preference<String> = preferenceStore.getString(Preference.privateKey("reader_gemini_key"), "")
 
+    /** Percentage of how much the background of the translations covers the page */
+    val translationOpacity: Preference<Int> = preferenceStore.getInt("reader_translation_opacity", 100)
+
     val translationEngine: Preference<TranslationEngine> =
         preferenceStore.getEnum("reader_translation_engine", TranslationEngine.GEMINI)
     // KMK <--

@@ -27,9 +27,15 @@ data class PageBox(val left: Float, val top: Float, val right: Float, val bottom
 }
 
 /** Where the page that [key] identifies is on the screen now. It may be partly outside. */
-data class PageFrame(val key: Any, val box: TextBox)
+data class PageFrame(val key: Any, val box: TextBox, val hasCroppedBorders: Boolean = false)
 
-data class PageLabel(val original: String, val translated: String, val source: PageBox)
+/** @param movedTo the center that the user gave to it, in fractions of the page as well */
+data class PageLabel(
+    val original: String,
+    val translated: String,
+    val source: PageBox,
+    val movedTo: Pair<Float, Float>? = null,
+)
 
 /**
  * What has been translated of a page.
@@ -57,6 +63,12 @@ data class PageTranslation(
         }
         return missing > SAMPLES * SAMPLES * MAX_MISSING
     }
+
+    /** For when all of the page has been looked at. */
+    fun completed() = copy(covered = listOf(PageBox(0f, 0f, 1f, 1f)))
+
+    fun withMoved(label: PageLabel, movedTo: Pair<Float, Float>) =
+        copy(labels = labels.map { if (it == label) it.copy(movedTo = movedTo) else it })
 
     /** Adds the [regions] found while the page was at [page]. Those that were known already stay as they are. */
     fun plus(regions: List<TranslatedRegion>, page: TextBox, screen: TextBox, provisional: Boolean): PageTranslation {

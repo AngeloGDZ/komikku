@@ -72,6 +72,8 @@ open class ReaderPageImageView @JvmOverloads constructor(
     /** Tells which page is shown, to keep its translation. */
     var translationKey: (() -> Any?)? = null
 
+    val hasCroppedBorders: Boolean get() = config?.cropBorders == true
+
     /** Where the whole image is in this view, even the part that is outside of it, or null if it isn't loaded. */
     fun imageBounds(): RectF? {
         val view = pageView?.takeIf { it.isVisible } ?: return null

@@ -18,11 +18,13 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.io.IOException
 import java.net.SocketTimeoutException
+import kotlin.time.Duration.Companion.seconds
 
 class GeminiTranslatorTest {
 
@@ -73,7 +75,7 @@ class GeminiTranslatorTest {
     }.toString()
 
     private suspend fun GeminiTranslator.run() =
-        translate(byteArrayOf(1, 2, 3), 1000, 2000, texts, "en", "es", "secret")
+        translate(listOf(GeminiImage(byteArrayOf(1, 2, 3), 1000, 2000, texts)), "en", "es", "secret").single()
 
     private val page = """{"bubbles":[
         {"id":0,"box_2d":[0,0,9,9],"original":"At this rate","translation":"A este paso"},
@@ -92,7 +94,6 @@ class GeminiTranslatorTest {
             TranslatedRegion("Ngh", "Ugh", TextBox(100, 1000, 300, 1200)),
         )
         assertEquals(expected, translator.run())
-        assertEquals(expected, translator.run())
 
         val request = requests.single()
         assertEquals("secret", request.header("x-goog-api-key"))
@@ -100,10 +101,35 @@ class GeminiTranslatorTest {
         val parts = body.getValue("contents").jsonArray[0].jsonObject.getValue("parts").jsonArray
         assertEquals("AQID", parts[0].jsonObject.getValue("inlineData").jsonObject.getValue("data").jsonPrimitive.content)
         assertEquals(
-            """Texts found by OCR:
+            """Image above: page 0. Texts found by OCR:
 [{"id":0,"box_2d":[100,100,200,300],"text":"At this rate"},{"id":1,"box_2d":[100,500,200,700],"text":"Pr0blfm"}]""",
             parts[1].jsonObject.getValue("text").jsonPrimitive.content,
         )
+    }
+
+    @Test
+    fun `gives each page its bubbles`() = runTest {
+        val translator = translator {
+            answer(
+                """{"bubbles":[
+                    {"page":1,"id":0,"box_2d":[],"original":"B","translation":"Dos"},
+                    {"page":0,"id":0,"box_2d":[],"original":"A","translation":"Uno"}
+                ]}""",
+            )
+        }
+        val images = List(3) { GeminiImage(byteArrayOf(1), 1000, 2000, texts) }
+        val regions = translator.translate(images, "en", "es", "secret")
+        assertEquals(listOf(listOf("Uno"), listOf("Dos"), emptyList()), regions.map { page -> page.map { it.translated } })
+    }
+
+    @Test
+    fun `tells how long to wait, unless it's the daily limit`() = runTest {
+        fun limit(quota: String) =
+            """{"error":{"message":"Quota","details":[{"quotaId":"$quota"},{"retryDelay":"34s"}]}}"""
+        val minute = assertThrows<GeminiException> { translator { 429 to limit("RequestsPerMinute") }.run() }
+        assertEquals(34.seconds, minute.retryAfter)
+        val day = assertThrows<GeminiException> { translator { 429 to limit("RequestsPerDay") }.run() }
+        assertNull(day.retryAfter)
     }
 
     @Test
@@ -120,7 +146,7 @@ class GeminiTranslatorTest {
             answer(page)
         }
         assertEquals(3, translator.run().size)
-        translator.translate(byteArrayOf(1), 1000, 2000, texts.take(1), "en", "es", "secret")
+        translator.run()
         assertEquals(3, requests.size)
         assertEquals(1, requests.count { "3.6" in it.url.toString() })
     }
