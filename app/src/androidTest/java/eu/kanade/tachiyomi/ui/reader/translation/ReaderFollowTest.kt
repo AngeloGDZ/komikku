@@ -16,6 +16,14 @@ import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
 import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -30,6 +38,8 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.SocketTimeoutException
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Reads an invented comic in the real reader with the translation on. */
 @RunWith(AndroidJUnit4::class)
@@ -43,10 +53,17 @@ class ReaderFollowTest {
         listOf("IT IS TOO", "LATE TODAY") to listOf("SEE YOU", "TOMORROW"),
     )
 
-    private fun open(name: String, height: Int, mode: ReadingMode): ReaderActivity {
+    private fun open(
+        name: String,
+        height: Int,
+        mode: ReadingMode,
+        engine: TranslationEngine = TranslationEngine.DEVICE,
+        copies: Int = 1,
+    ): ReaderActivity {
         val library = File(context.filesDir, "library")
         val folder = File(library, "local/$name/chapter").apply { mkdirs() }
-        lines.forEachIndexed { index, (first, second) ->
+        List(copies) { lines }.flatten().forEachIndexed { index, (first, second) ->
+            val isDark = copies > 1 && index % 2 == 0
             val bitmap = Bitmap.createBitmap(1000, height, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
             canvas.drawColor(Color.WHITE)
@@ -60,18 +77,23 @@ class ReaderFollowTest {
             }
             canvas.drawRect(20f, 20f, 980f, height - 20f, stroke)
             listOf(Triple(first, 260f, height * 0.25f), Triple(second, 700f, height * 0.7f)).forEach { (words, x, y) ->
+                if (isDark) {
+                    canvas.drawOval(x - 210, y - 120, x + 210, y + 120, Paint().apply { color = Color.rgb(30, 30, 60) })
+                    text.color = Color.WHITE
+                }
                 canvas.drawOval(x - 210, y - 120, x + 210, y + 120, stroke)
                 words.forEachIndexed { i, word -> canvas.drawText(word, x, y - 10 + i * 48, text) }
             }
-            File(folder, "$index.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            File(folder, "%02d.png".format(index)).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
         Injekt.get<StoragePreferences>().baseStorageDirectory.set(library.toUri().toString())
         Injekt.get<ReaderPreferences>().apply {
             translateFrom.set("en")
             translateTo.set("es")
-            translationEngine.set(TranslationEngine.DEVICE)
+            translationEngine.set(engine)
+            geminiKey.set(if (engine == TranslationEngine.GEMINI) "fake" else "")
             defaultReadingMode.set(mode.flagValue)
-            translationBlackBackground.set(false)
+            translationBackground.set(TranslationBackground.PAGE)
             showNavigationOverlayNewUser.set(false)
         }
         Thread.sleep(1500)
@@ -200,7 +222,7 @@ class ReaderFollowTest {
         Thread.sleep(800)
         assertNotNull(onMain { controller.selected })
         assertEquals(first, onMain { controller.frames.single().key })
-        onMain { Injekt.get<ReaderPreferences>().translationBlackBackground.set(true) }
+        onMain { Injekt.get<ReaderPreferences>().translationBackground.set(TranslationBackground.BLACK) }
         Thread.sleep(500)
         shot("black")
         onMain { controller.closePanel() }
@@ -278,6 +300,81 @@ class ReaderFollowTest {
         assertEquals(6, seen.size)
         assertTrue(seen.any { it.startsWith("See you tomorrow") })
         onMain { activity.finish() }
+    }
+
+    /** Answers as Gemini would, after some seconds, and fails now and then. */
+    @Test
+    fun translatesInParallel() {
+        val running = AtomicInteger()
+        val most = AtomicInteger()
+        val total = AtomicInteger()
+        val failures = AtomicInteger()
+        val withNames = AtomicInteger()
+        testClient = OkHttpClient.Builder().addInterceptor { chain ->
+            val model = chain.request().url.toString().substringAfter("models/").substringBefore(":")
+            val body = Buffer().also { chain.request().body!!.writeTo(it) }.readUtf8()
+            total.incrementAndGet()
+            most.accumulateAndGet(running.incrementAndGet(), ::maxOf)
+            try {
+                if ("Door" in body || "door" in body) {
+                    // One page fails with every model the first time
+                    if (failures.incrementAndGet() <= 4) throw SocketTimeoutException("timeout")
+                }
+                Thread.sleep(3000)
+                if ("Llave = Llave" in body) withNames.incrementAndGet()
+                val request = JSONObject(body)
+                val parts = request.getJSONArray("contents").getJSONObject(0).getJSONArray("parts")
+                val found = JSONArray(parts.getJSONObject(parts.length() - 1).getString("text").substringAfter("OCR:\n"))
+                val bubbles = JSONArray()
+                repeat(found.length()) {
+                    val words = if (it == 0) "¡Vaya, no tengo ni idea de adónde se habrá marchado ahora!" else "Hay que encontrarla"
+                    bubbles.put(JSONObject().put("page", 0).put("id", found.getJSONObject(it).getInt("id")).put("translation", words))
+                }
+                val names = JSONArray().put(JSONObject().put("original", "Llave").put("translation", "Llave"))
+                val answer = JSONObject().put("bubbles", bubbles).put("names", names).toString()
+                val content = JSONObject().put("parts", JSONArray().put(JSONObject().put("text", answer)))
+                val result = JSONObject().put("candidates", JSONArray().put(JSONObject().put("content", content))).toString()
+                Log.i(TAG, "FOLLOW answered by $model, ${body.length} characters")
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("")
+                    .body(result.toResponseBody("application/json".toMediaType())).build()
+            } finally {
+                running.decrementAndGet()
+            }
+        }.build()
+        try {
+            val activity = open("parallel", 1500, ReadingMode.LEFT_TO_RIGHT, TranslationEngine.GEMINI, copies = 4)
+            val controller = onMain { activity.controller }
+            waitFor("page is shown") { activity.findViewByFrames() }
+            waitFor("parallel first page", 60) { controller.shownLabels().size == 2 }
+            Thread.sleep(500)
+            shot("bubble")
+            onMain {
+                val page = controller.frames.single()
+                controller.drawnLabels.forEach {
+                    val source = it.label.source.on(page.box)
+                    Log.i(TAG, "FOLLOW bubble ${it.box} over $source space ${it.label.space?.on(page.box)}")
+                    assertEquals(source.width.toLong() * source.height, it.box.overlapArea(source))
+                    assertTrue(it.label.space!!.lefts.isNotEmpty())
+                }
+            }
+            waitFor("parallel chapter", 120) {
+                controller.progress == 12 to 12 && controller.state == ReaderTranslationState.Idle
+            }
+            Log.i(TAG, "FOLLOW most $most total $total names $withNames timing ${onMain { controller.timing }} notice ${onMain { controller.notice }}")
+            assertEquals(4, most.get())
+            assertTrue(withNames.get() > 0)
+            touch(540f, 60f + 1100f)
+            Thread.sleep(1200)
+            touch(900f, 1200f, 150f, 1200f, 15)
+            Thread.sleep(1500)
+            shot("second")
+            val pages = saved()!!.pages
+            assertEquals(12, pages.count { it.isFinished })
+            assertTrue("left on the device", pages.none { it.translation!!.provisional })
+            onMain { activity.finish() }
+        } finally {
+            testClient = null
+        }
     }
 
     private companion object {

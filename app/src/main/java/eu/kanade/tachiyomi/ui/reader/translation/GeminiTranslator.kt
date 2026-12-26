@@ -32,7 +32,7 @@ import kotlin.time.TimeSource
  * shared one writes the headers, and so the key, to the log when extra logging is on.
  */
 class GeminiTranslator(
-    client: OkHttpClient = OkHttpClient(),
+    client: OkHttpClient = testClient ?: OkHttpClient(),
     time: TimeSource.WithComparableMarks = TimeSource.Monotonic,
 ) {
 
@@ -371,6 +371,9 @@ class GeminiImage(val jpeg: ByteArray, val width: Int, val height: Int, val text
     operator fun component3() = height
     operator fun component4() = texts
 }
+
+/** Only in the branch for tests. */
+var testClient: OkHttpClient? = null
 
 /** @param retryAfter how long to wait when there were just too many requests in a minute */
 class GeminiException(val code: Int, message: String, val retryAfter: Duration? = null) : Exception(message)
