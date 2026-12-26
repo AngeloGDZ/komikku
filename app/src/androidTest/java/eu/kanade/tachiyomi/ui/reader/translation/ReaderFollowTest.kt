@@ -71,6 +71,7 @@ class ReaderFollowTest {
             translateTo.set("es")
             translationEngine.set(TranslationEngine.DEVICE)
             defaultReadingMode.set(mode.flagValue)
+            translationBlackBackground.set(false)
             showNavigationOverlayNewUser.set(false)
         }
         Thread.sleep(1500)
@@ -80,9 +81,18 @@ class ReaderFollowTest {
                 .copy(mangaId = manga.id, url = "$name/chapter", name = "chapter", chapterNumber = 1.0)
             manga to Injekt.get<ChapterRepository>().addAll(listOf(chapter)).single()
         }
-        val intent = ReaderActivity.newIntent(context, manga.id, chapter.id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ids = manga.id to chapter.id
+        return reopen()
+    }
+
+    private var ids = 0L to 0L
+
+    private fun reopen(): ReaderActivity {
+        val intent = ReaderActivity.newIntent(context, ids.first, ids.second).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return instrumentation.startActivitySync(intent) as ReaderActivity
     }
+
+    private fun saved() = runBlocking { Injekt.get<TranslationStore>().load(ids.second) }
 
     private val ReaderActivity.controller: ReaderTranslationController
         get() = ReaderActivity::class.java.declaredMethods
@@ -140,10 +150,7 @@ class ReaderFollowTest {
 
     private fun ReaderActivity.startTranslating() {
         waitFor("page is shown") { controller.let { findViewByFrames() } }
-        Thread.sleep(1000)
-        onMain {
-            ReaderActivity::class.java.getDeclaredMethod("translatePage").apply { isAccessible = true }.invoke(this)
-        }
+        // It must start by itself
         waitFor("first answer") {
             controller.state == ReaderTranslationState.ModelsNeeded || controller.shownLabels().isNotEmpty()
         }
@@ -161,7 +168,16 @@ class ReaderFollowTest {
         activity.startTranslating()
         waitFor("first page", 600) { controller.shownLabels().size == 2 }
         Log.i(TAG, "FOLLOW progress at first page ${onMain { controller.progress }}")
+        Thread.sleep(500)
         shot("page1")
+        onMain {
+            val page = controller.frames.single()
+            controller.drawnLabels.forEach {
+                val source = it.label.source.on(page.box)
+                Log.i(TAG, "FOLLOW label ${it.box} over $source")
+                assertEquals(source.width.toLong() * source.height, it.box.overlapArea(source))
+            }
+        }
         val first = onMain { controller.frames.single().key }
         waitFor("whole chapter without moving", 120) {
             controller.progress == 3 to 3 && controller.state == ReaderTranslationState.Idle
@@ -184,9 +200,9 @@ class ReaderFollowTest {
         Thread.sleep(800)
         assertNotNull(onMain { controller.selected })
         assertEquals(first, onMain { controller.frames.single().key })
-        onMain { Injekt.get<ReaderPreferences>().translationOpacity.set(40) }
+        onMain { Injekt.get<ReaderPreferences>().translationBlackBackground.set(true) }
         Thread.sleep(500)
-        shot("faded")
+        shot("black")
         onMain { controller.closePanel() }
         Thread.sleep(300)
 
@@ -213,7 +229,35 @@ class ReaderFollowTest {
         assertEquals(ReaderTranslationState.Idle, onMain { controller.state })
         shot("zoomed")
         onMain { activity.finish() }
-        Thread.sleep(1000)
+        Thread.sleep(2000)
+        assertEquals(3, saved()!!.pages.count { it.isFinished })
+
+        val again = reopen()
+        val second = onMain { again.controller }
+        val states = mutableSetOf<Any?>()
+        waitFor("saved labels", 10) {
+            states += second.state
+            second.shownLabels().size == 2 && second.progress == 3 to 3
+        }
+        repeat(40) {
+            Thread.sleep(50)
+            states += onMain { second.state }
+        }
+        assertTrue("translated again: $states", states.all { it == null || it == ReaderTranslationState.Idle })
+        assertTrue(onMain { second.drawnLabels.any { it.label.movedTo != null } })
+        shot("reopened")
+
+        repeat(2) {
+            touch(900f, 1200f, 150f, 1200f, 15)
+            Thread.sleep(1500)
+        }
+        assertEquals(2, onMain { (second.frames.single().key as PageKey).index })
+        assertEquals(2, onMain { second.shownLabels().size })
+        assertEquals("kept after reading", null, saved())
+        shot("last")
+        onMain { again.finish() }
+        Thread.sleep(1500)
+        assertEquals("saved after reading", null, saved())
     }
 
     @Test
