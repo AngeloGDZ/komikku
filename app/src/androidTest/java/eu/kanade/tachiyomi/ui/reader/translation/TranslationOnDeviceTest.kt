@@ -1,24 +1,15 @@
 package eu.kanade.tachiyomi.ui.reader.translation
 
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.util.Log
-import androidx.lifecycle.lifecycleScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
-import eu.kanade.tachiyomi.ui.main.MainActivity
-import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import kotlinx.coroutines.runBlocking
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import tachiyomi.i18n.kmk.KMR
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 @RunWith(AndroidJUnit4::class)
 class TranslationOnDeviceTest {
@@ -64,46 +55,6 @@ class TranslationOnDeviceTest {
         stage("models") { translator.areModelsDownloaded("en", "es") }
         val result = stage("translate") { translator.translate(TranslationLayout.textsOf(regions, "en").map { it.text }, "en", "es") }
         assertTrue(result.isNotEmpty())
-    }
-
-    @Test
-    fun translatesTheScreen() {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val intent = Intent(instrumentation.targetContext, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val activity = instrumentation.startActivitySync(intent) as MainActivity
-        Thread.sleep(8000)
-        val preferences = Injekt.get<ReaderPreferences>()
-        preferences.translateTo.set("es")
-        // Gemini rejects it, so this also covers the way back to the device
-        preferences.geminiKey.set("not-a-key")
-        lateinit var controller: ReaderTranslationController
-        fun waitFor(): ReaderTranslationState? {
-            repeat(120) {
-                Thread.sleep(1000)
-                val state = controller.state
-                if (state is ReaderTranslationState.Message || state is ReaderTranslationState.Translated ||
-                    state is ReaderTranslationState.ModelsNeeded
-                ) {
-                    return state
-                }
-            }
-            return controller.state
-        }
-        instrumentation.runOnMainSync {
-            controller = ReaderTranslationController(activity.lifecycleScope, activity.window, preferences) { "en" }
-            controller.start(activity.window.decorView)
-        }
-        var state = waitFor()
-        Log.i(TAG, "screen first: $state")
-        if (state is ReaderTranslationState.ModelsNeeded) {
-            instrumentation.runOnMainSync { controller.retry(allowDownload = true) }
-            Thread.sleep(500)
-            state = waitFor()
-        }
-        Log.i(TAG, "screen final: $state")
-        assertTrue(state is ReaderTranslationState.Translated)
-        assertEquals(KMR.strings.reader_translate_key_rejected, (state as ReaderTranslationState.Translated).notice?.text)
     }
 
     private companion object {

@@ -1,0 +1,226 @@
+package eu.kanade.tachiyomi.ui.reader.translation
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.os.SystemClock
+import android.util.Base64
+import android.util.Log
+import android.view.MotionEvent
+import androidx.core.net.toUri
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import eu.kanade.tachiyomi.ui.reader.ReaderActivity
+import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
+import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import tachiyomi.domain.chapter.model.Chapter
+import tachiyomi.domain.chapter.repository.ChapterRepository
+import tachiyomi.domain.manga.interactor.NetworkToLocalManga
+import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.storage.service.StoragePreferences
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
+import java.io.ByteArrayOutputStream
+import java.io.File
+
+/** Reads an invented comic in the real reader with the translation on. */
+@RunWith(AndroidJUnit4::class)
+class ReaderFollowTest {
+
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+    private val lines = listOf(
+        listOf("I DON'T KNOW", "WHERE HE WENT!") to listOf("WE HAVE TO", "FIND THE KEY"),
+        listOf("THE DOOR", "IS CLOSED") to listOf("COME WITH ME", "RIGHT NOW"),
+        listOf("IT IS TOO", "LATE TODAY") to listOf("SEE YOU", "TOMORROW"),
+    )
+
+    private fun open(name: String, height: Int, mode: ReadingMode): ReaderActivity {
+        val library = File(context.filesDir, "library")
+        val folder = File(library, "local/$name/chapter").apply { mkdirs() }
+        lines.forEachIndexed { index, (first, second) ->
+            val bitmap = Bitmap.createBitmap(1000, height, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            canvas.drawColor(Color.WHITE)
+            val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 5f
+            }
+            val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = 40f
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawRect(20f, 20f, 980f, height - 20f, stroke)
+            listOf(Triple(first, 260f, height * 0.25f), Triple(second, 700f, height * 0.7f)).forEach { (words, x, y) ->
+                canvas.drawOval(x - 210, y - 120, x + 210, y + 120, stroke)
+                words.forEachIndexed { i, word -> canvas.drawText(word, x, y - 10 + i * 48, text) }
+            }
+            File(folder, "$index.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        Injekt.get<StoragePreferences>().baseStorageDirectory.set(library.toUri().toString())
+        Injekt.get<ReaderPreferences>().apply {
+            translateFrom.set("en")
+            translateTo.set("es")
+            translationEngine.set(TranslationEngine.DEVICE)
+            defaultReadingMode.set(mode.flagValue)
+            showNavigationOverlayNewUser.set(false)
+        }
+        Thread.sleep(1500)
+        val (manga, chapter) = runBlocking {
+            val manga = Injekt.get<NetworkToLocalManga>()(Manga.create().copy(url = name, ogTitle = name, source = 0L))
+            val chapter = Chapter.create()
+                .copy(mangaId = manga.id, url = "$name/chapter", name = "chapter", chapterNumber = 1.0)
+            manga to Injekt.get<ChapterRepository>().addAll(listOf(chapter)).single()
+        }
+        val intent = ReaderActivity.newIntent(context, manga.id, chapter.id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return instrumentation.startActivitySync(intent) as ReaderActivity
+    }
+
+    private val ReaderActivity.controller: ReaderTranslationController
+        get() = ReaderActivity::class.java.declaredMethods
+            .first { it.name.startsWith("getTranslationController") }
+            .apply { isAccessible = true }
+            .invoke(this) as ReaderTranslationController
+
+    private fun <T> onMain(block: () -> T): T {
+        var result: Result<T>? = null
+        instrumentation.runOnMainSync { result = runCatching(block) }
+        return result!!.getOrThrow()
+    }
+
+    private fun waitFor(what: String, seconds: Int = 60, condition: () -> Boolean) {
+        val start = SystemClock.elapsedRealtime()
+        while (!onMain(condition)) {
+            if (SystemClock.elapsedRealtime() - start > seconds * 1000) {
+                shot("timeout")
+                throw AssertionError("Timeout: $what")
+            }
+            Thread.sleep(50)
+        }
+        Log.i(TAG, "FOLLOW $what after ${SystemClock.elapsedRealtime() - start} ms")
+    }
+
+    private fun shot(name: String) {
+        val full = instrumentation.uiAutomation.takeScreenshot() ?: return
+        val small = Bitmap.createScaledBitmap(full, full.width / 2, full.height / 2, true)
+        val bytes = ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.JPEG, 45, it) }.toByteArray()
+        Base64.encodeToString(bytes, Base64.NO_WRAP).chunked(3000)
+            .forEachIndexed { i, part -> Log.i(TAG, "SHOT $name $i $part") }
+        Thread.sleep(200)
+    }
+
+    private fun touch(x1: Float, y1: Float, x2: Float = x1, y2: Float = y1, steps: Int = 0) {
+        val down = SystemClock.uptimeMillis()
+        fun send(action: Int, x: Float, y: Float) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)
+            event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+            instrumentation.uiAutomation.injectInputEvent(event, true)
+            event.recycle()
+        }
+        send(MotionEvent.ACTION_DOWN, x1, y1)
+        for (i in 1..steps) {
+            Thread.sleep(12)
+            send(MotionEvent.ACTION_MOVE, x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps)
+        }
+        send(MotionEvent.ACTION_UP, x2, y2)
+    }
+
+    private fun ReaderTranslationController.shownLabels() = frames.flatMap { labelsOf(it.key) }.map { it.original }
+
+    private fun ReaderActivity.startTranslating() {
+        waitFor("page is shown") { controller.let { findViewByFrames() } }
+        Thread.sleep(1000)
+        onMain {
+            ReaderActivity::class.java.getDeclaredMethod("translatePage").apply { isAccessible = true }.invoke(this)
+        }
+        waitFor("first answer") {
+            controller.state == ReaderTranslationState.ModelsNeeded || controller.shownLabels().isNotEmpty()
+        }
+        if (onMain { controller.state } == ReaderTranslationState.ModelsNeeded) {
+            onMain { controller.retry(allowDownload = true) }
+        }
+    }
+
+    private fun ReaderActivity.findViewByFrames() = binding.readerContainer.pageFrames().isNotEmpty()
+
+    @Test
+    fun followsPages() {
+        val activity = open("paged", 1500, ReadingMode.LEFT_TO_RIGHT)
+        val controller = onMain { activity.controller }
+        activity.startTranslating()
+        waitFor("first page", 90) { controller.shownLabels().size == 2 && controller.state == ReaderTranslationState.Idle }
+        Thread.sleep(700)
+        shot("page1")
+        val first = onMain { controller.frames.single().key }
+
+        touch(900f, 1200f, 150f, 1200f, 15)
+        waitFor("second page by itself") {
+            controller.frames.size == 1 && controller.frames[0].key != first && controller.shownLabels().size == 2
+        }
+        Thread.sleep(700)
+        shot("page2")
+        assertTrue(onMain { controller.shownLabels() }.any { "door" in it.lowercase() })
+
+        touch(150f, 1200f, 900f, 1200f, 15)
+        val states = mutableSetOf<Any?>()
+        repeat(60) {
+            Thread.sleep(40)
+            states += onMain { controller.state }
+        }
+        assertEquals(first, onMain { controller.frames.single().key })
+        assertEquals("the page was translated again", setOf<Any?>(ReaderTranslationState.Idle), states)
+        assertEquals(2, onMain { controller.drawnLabels.size })
+
+        val label = onMain { controller.drawnLabels[0].first }
+        touch((label.left + label.right) / 2f, (label.top + label.bottom) / 2f)
+        Thread.sleep(800)
+        assertNotNull(onMain { controller.selected })
+        assertEquals(first, onMain { controller.frames.single().key })
+        shot("selected")
+        onMain { controller.closePanel() }
+
+        val before = onMain { controller.frames.single().box }
+        touch(540f, 1150f)
+        Thread.sleep(90)
+        touch(540f, 1150f)
+        Thread.sleep(1500)
+        val after = onMain { controller.frames.single().box }
+        Log.i(TAG, "FOLLOW zoom $before -> $after")
+        assertTrue(after.width > before.width)
+        assertEquals(ReaderTranslationState.Idle, onMain { controller.state })
+        shot("zoomed")
+        onMain { activity.finish() }
+        Thread.sleep(1000)
+    }
+
+    @Test
+    fun followsWebtoon() {
+        val activity = open("strip", 2600, ReadingMode.WEBTOON)
+        val controller = onMain { activity.controller }
+        activity.startTranslating()
+        waitFor("strip start", 90) { controller.shownLabels().isNotEmpty() && controller.state == ReaderTranslationState.Idle }
+        val seen = mutableSetOf<String>()
+        repeat(9) { step ->
+            Thread.sleep(700)
+            waitFor("strip step $step", 60) { controller.state == ReaderTranslationState.Idle }
+            seen += onMain { controller.shownLabels() }
+            if (step in 0..3) shot("strip$step")
+            touch(540f, 1700f, 540f, 800f, 25)
+        }
+        Log.i(TAG, "FOLLOW strip labels $seen")
+        assertEquals(6, seen.size)
+        onMain { activity.finish() }
+    }
+
+    private companion object {
+        const val TAG = "TRDIAG"
+    }
+}
