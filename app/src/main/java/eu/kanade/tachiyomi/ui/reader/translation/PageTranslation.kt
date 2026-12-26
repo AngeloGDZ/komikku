@@ -1,0 +1,114 @@
+package eu.kanade.tachiyomi.ui.reader.translation
+
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/** Rectangle in fractions of a page, so it's valid wherever the page is moved and at any zoom. */
+data class PageBox(val left: Float, val top: Float, val right: Float, val bottom: Float) {
+
+    fun contains(x: Float, y: Float) = x in left..right && y in top..bottom
+
+    fun on(page: TextBox) = TextBox(
+        page.left + (left * page.width).roundToInt(),
+        page.top + (top * page.height).roundToInt(),
+        page.left + (right * page.width).roundToInt(),
+        page.top + (bottom * page.height).roundToInt(),
+    )
+
+    companion object {
+        fun of(box: TextBox, page: TextBox) = PageBox(
+            (box.left - page.left).toFloat() / page.width,
+            (box.top - page.top).toFloat() / page.height,
+            (box.right - page.left).toFloat() / page.width,
+            (box.bottom - page.top).toFloat() / page.height,
+        )
+    }
+}
+
+/** Where the page that [key] identifies is on the screen now. It may be partly outside. */
+data class PageFrame(val key: Any, val box: TextBox)
+
+data class PageLabel(val original: String, val translated: String, val source: PageBox)
+
+/**
+ * What has been translated of a page.
+ *
+ * @param covered the parts that have been looked at, since only what is on the screen can be translated
+ * @param provisional whether another engine than the chosen one had to do it
+ */
+data class PageTranslation(
+    val labels: List<PageLabel> = emptyList(),
+    val covered: List<PageBox> = emptyList(),
+    val provisional: Boolean = false,
+) {
+    /** Whether a good part of what the [screen] shows of the page hasn't been translated yet. */
+    fun isMissing(page: TextBox, screen: TextBox): Boolean {
+        val visible = visible(page, screen) ?: return false
+        if (visible.width.toLong() * visible.height < screen.width.toLong() * screen.height * MIN_VISIBLE) return false
+        val area = PageBox.of(visible, page)
+        var missing = 0
+        repeat(SAMPLES) { row ->
+            repeat(SAMPLES) { column ->
+                val x = area.left + (area.right - area.left) * (column + 0.5f) / SAMPLES
+                val y = area.top + (area.bottom - area.top) * (row + 0.5f) / SAMPLES
+                if (covered.none { it.contains(x, y) }) missing++
+            }
+        }
+        return missing > SAMPLES * SAMPLES * MAX_MISSING
+    }
+
+    /** Adds the [regions] found while the page was at [page]. Those that were known already stay as they are. */
+    fun plus(regions: List<TranslatedRegion>, page: TextBox, screen: TextBox, provisional: Boolean): PageTranslation {
+        val visible = visible(page, screen) ?: return this
+        // Bubbles may be cut where the page goes on outside the screen, so those edges are left for later
+        fun inset(ratio: Float) = TextBox(
+            visible.left + if (page.left < screen.left) (screen.width * ratio).toInt() else 0,
+            visible.top + if (page.top < screen.top) (screen.height * ratio).toInt() else 0,
+            visible.right - if (page.right > screen.right) (screen.width * ratio).toInt() else 0,
+            visible.bottom - if (page.bottom > screen.bottom) (screen.height * ratio).toInt() else 0,
+        )
+        val whole = inset(CUT_EDGE)
+        val known = labels.map { it.source.on(page) }
+        val added = regions.filter { region ->
+            val box = region.source
+            val x = (box.left + box.right) / 2
+            val y = (box.top + box.bottom) / 2
+            val inPage = x in page.left..page.right && y in page.top..page.bottom
+            val isCut = (page.left < screen.left && box.left < whole.left) ||
+                (page.top < screen.top && box.top < whole.top) ||
+                (page.right > screen.right && box.right > whole.right) ||
+                (page.bottom > screen.bottom && box.bottom > whole.bottom)
+            inPage && !isCut && known.none { it.isSameAs(box) }
+        }
+        return PageTranslation(
+            labels = labels + added.map { PageLabel(it.original, it.translated, PageBox.of(it.source, page)) },
+            covered = covered + PageBox.of(inset(COVERED_EDGE), page),
+            provisional = this.provisional || provisional,
+        )
+    }
+
+    private fun TextBox.isSameAs(other: TextBox): Boolean {
+        val smallest = min(width.toLong() * height, other.width.toLong() * other.height)
+        return overlapArea(other) > smallest * SAME_OVERLAP
+    }
+
+    companion object {
+        private const val SAMPLES = 10
+        private const val MAX_MISSING = 0.15f
+        private const val MIN_VISIBLE = 0.04f
+        private const val CUT_EDGE = 0.01f
+        private const val COVERED_EDGE = 0.06f
+        private const val SAME_OVERLAP = 0.3f
+
+        private fun visible(page: TextBox, screen: TextBox): TextBox? {
+            val box = TextBox(
+                max(page.left, screen.left),
+                max(page.top, screen.top),
+                min(page.right, screen.right),
+                min(page.bottom, screen.bottom),
+            )
+            return box.takeIf { it.width > 0 && it.height > 0 }
+        }
+    }
+}

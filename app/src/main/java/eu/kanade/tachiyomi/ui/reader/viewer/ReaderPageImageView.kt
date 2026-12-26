@@ -68,6 +68,31 @@ open class ReaderPageImageView @JvmOverloads constructor(
 
     private var pageView: View? = null
 
+    // KMK -->
+    /** Tells which page is shown, to keep its translation. */
+    var translationKey: (() -> Any?)? = null
+
+    /** Where the whole image is in this view, even the part that is outside of it, or null if it isn't loaded. */
+    fun imageBounds(): RectF? {
+        val view = pageView?.takeIf { it.isVisible } ?: return null
+        val bounds = when (view) {
+            is SubsamplingScaleImageView -> {
+                if (!view.isReady) return null
+                val start = view.sourceToViewCoord(0f, 0f) ?: return null
+                val end = view.sourceToViewCoord(view.sWidth.toFloat(), view.sHeight.toFloat()) ?: return null
+                RectF(start.x, start.y, end.x, end.y)
+            }
+            is PhotoView -> RectF(view.displayRect ?: return null)
+            is AppCompatImageView -> {
+                if (view.drawable == null) return null
+                RectF(0f, 0f, view.width.toFloat(), view.height.toFloat())
+            }
+            else -> return null
+        }
+        return bounds.apply { offset(view.x, view.y) }
+    }
+    // KMK <--
+
     private var config: Config? = null
 
     var onImageLoaded: (() -> Unit)? = null
