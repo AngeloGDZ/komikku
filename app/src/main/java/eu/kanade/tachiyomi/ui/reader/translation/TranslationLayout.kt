@@ -20,6 +20,13 @@ data class TextBox(val left: Int, val top: Int, val right: Int, val bottom: Int)
 
     fun overlapY(other: TextBox) = min(bottom, other.bottom) - max(top, other.top)
 
+    /** Zero inside of it, and squared as it's only for comparing. */
+    fun squaredDistanceTo(x: Int, y: Int): Long {
+        val dx = max(0, max(left - x, x - right)).toLong()
+        val dy = max(0, max(top - y, y - bottom)).toLong()
+        return dx * dx + dy * dy
+    }
+
     fun overlapArea(other: TextBox): Long =
         max(0, overlapX(other)).toLong() * max(0, overlapY(other)).toLong()
 }

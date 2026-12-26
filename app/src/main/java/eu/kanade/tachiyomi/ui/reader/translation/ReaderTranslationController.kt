@@ -60,9 +60,6 @@ sealed interface ReaderTranslationState {
     data class Message(val text: StringResource, val detail: String? = null) : ReaderTranslationState
 }
 
-/** A label as it's drawn, with the page it belongs to. */
-data class DrawnLabel(val box: TextBox, val pageKey: Any, val label: PageLabel)
-
 /** A label that is being moved, by [x] and [y] pixels. */
 data class DraggedLabel(val pageKey: Any, val label: PageLabel, val x: Int, val y: Int)
 
@@ -174,8 +171,9 @@ class ReaderTranslationController(
         private set
     var engine by mutableStateOf<TranslationEngine?>(null)
         private set
-    var selected by mutableStateOf<PageLabel?>(null)
-        private set
+
+    /** The labels that the user has asked to see, by their page and where their text is, as the rest may change. */
+    private var shown by mutableStateOf(emptySet<Pair<Any, PageBox>>())
 
     /** What the overlay has drawn, to know what is touched. */
     var drawnLabels: List<DrawnLabel> = emptyList()
@@ -196,6 +194,9 @@ class ReaderTranslationController(
             ?: "en"
 
     fun labelsOf(frame: PageFrame): List<PageLabel> = pages[keyOf(frame)]?.labels.orEmpty()
+
+    /** Labels are hidden until the original text is touched. */
+    fun isShown(pageKey: Any, label: PageLabel) = (pageKey to label.source) in shown
 
     /** Whether the page isn't shown as its image is, so that only the screen tells what is in it. */
     private fun isOnlyOnScreen(frame: PageFrame): Boolean {
@@ -302,13 +303,12 @@ class ReaderTranslationController(
         workJob?.cancel()
         endTouch()
         dragged = null
-        selected = null
+        shown = emptySet()
         notice = null
         state = null
     }
 
     fun closePanel() {
-        selected = null
         // The message has been read, and the next page will tell if it's still so
         if (state is ReaderTranslationState.Message || state == ReaderTranslationState.ModelsNeeded) {
             state = ReaderTranslationState.Idle
@@ -331,8 +331,8 @@ class ReaderTranslationController(
     }
 
     /**
-     * Takes the taps on labels and moves the ones that are held, and leaves everything else to the reader. Returns
-     * whether the event was taken.
+     * Shows or hides a label with a tap on it or on the original text, moves the shown ones that are held, and leaves
+     * everything else to the reader. Returns whether the event was taken.
      */
     fun onTouch(event: MotionEvent): Boolean {
         if (state == null) return false
@@ -341,7 +341,7 @@ class ReaderTranslationController(
             MotionEvent.ACTION_DOWN -> {
                 endTouch()
                 touchDown = MotionEvent.obtain(event)
-                val label = labelAt(event)
+                val label = labelAt(event)?.takeIf { it.isShown }
                 if (label != null) {
                     holdJob = scope.launch {
                         delay(HOLD_TIME)
@@ -377,12 +377,12 @@ class ReaderTranslationController(
                     drop(dragging)
                     return true
                 }
-                if (!isTap || !canCapture() || isOnPanel(event)) return false
+                if (!isTap) return false
 
-                val label = labelAt(event)?.label
-                if (label == null && selected == null) return false
+                val label = labelAt(event) ?: return false
                 takeFromReader(event)
-                selected = label
+                val id = label.pageKey to label.label.source
+                shown = if (label.isShown) shown - id else shown + id
                 return true
             }
         }
@@ -414,8 +414,12 @@ class ReaderTranslationController(
 
     private fun isOnPanel(event: MotionEvent) = panel?.isTouched(event) == true
 
-    private fun labelAt(event: MotionEvent): DrawnLabel? =
-        if (canCapture() && !isOnPanel(event)) drawnLabels.lastOrNull { it.box.isTouched(event) } else null
+    private fun labelAt(event: MotionEvent): DrawnLabel? {
+        if (!canCapture() || isOnPanel(event)) return null
+        val (x, y) = IntArray(2).also(view::getLocationInWindow)
+        val margin = (TOUCH_MARGIN * view.resources.displayMetrics.density).toInt()
+        return drawnLabels.touchedAt(event.x.toInt() - x, event.y.toInt() - y, margin)
+    }
 
     private fun drop(moved: DraggedLabel) {
         val box = drawnLabels.firstOrNull { it.pageKey == moved.pageKey && it.label == moved.label }?.box
@@ -782,6 +786,9 @@ class ReaderTranslationController(
         /** Shorter than the one of the reader, which would open the menu of the page. */
         private val HOLD_TIME = 300.milliseconds
         private const val PAGES_AT_ONCE = 4
+
+        /** In dp, around the original texts. */
+        private const val TOUCH_MARGIN = 6
         private const val PAGES_READ_AT_ONCE = 2
         private const val MAX_NAMES = 40
         private const val PARTS_AT_ONCE = 4
