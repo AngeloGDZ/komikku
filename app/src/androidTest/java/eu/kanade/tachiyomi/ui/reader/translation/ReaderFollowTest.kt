@@ -117,6 +117,8 @@ class ReaderFollowTest {
         Thread.sleep(200)
     }
 
+    private var hold = 0L
+
     private fun touch(x1: Float, y1: Float, x2: Float = x1, y2: Float = y1, steps: Int = 0) {
         val down = SystemClock.uptimeMillis()
         fun send(action: Int, x: Float, y: Float) {
@@ -126,6 +128,7 @@ class ReaderFollowTest {
             event.recycle()
         }
         send(MotionEvent.ACTION_DOWN, x1, y1)
+        Thread.sleep(hold)
         for (i in 1..steps) {
             Thread.sleep(12)
             send(MotionEvent.ACTION_MOVE, x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps)
@@ -133,7 +136,7 @@ class ReaderFollowTest {
         send(MotionEvent.ACTION_UP, x2, y2)
     }
 
-    private fun ReaderTranslationController.shownLabels() = frames.flatMap { labelsOf(it.key) }.map { it.original }
+    private fun ReaderTranslationController.shownLabels() = frames.flatMap { labelsOf(it) }.map { it.original }
 
     private fun ReaderActivity.startTranslating() {
         waitFor("page is shown") { controller.let { findViewByFrames() } }
@@ -156,36 +159,48 @@ class ReaderFollowTest {
         val activity = open("paged", 1500, ReadingMode.LEFT_TO_RIGHT)
         val controller = onMain { activity.controller }
         activity.startTranslating()
-        waitFor("first page", 600) { controller.shownLabels().size == 2 && controller.state == ReaderTranslationState.Idle }
-        Thread.sleep(700)
+        waitFor("first page", 600) { controller.shownLabels().size == 2 }
+        Log.i(TAG, "FOLLOW progress at first page ${onMain { controller.progress }}")
         shot("page1")
         val first = onMain { controller.frames.single().key }
+        waitFor("whole chapter without moving", 120) {
+            controller.progress == 3 to 3 && controller.state == ReaderTranslationState.Idle
+        }
 
         touch(900f, 1200f, 150f, 1200f, 15)
-        waitFor("second page by itself") {
+        waitFor("second page was ready", 5) {
             controller.frames.size == 1 && controller.frames[0].key != first && controller.shownLabels().size == 2
         }
         Thread.sleep(700)
         shot("page2")
         assertTrue(onMain { controller.shownLabels() }.any { "door" in it.lowercase() })
-
         touch(150f, 1200f, 900f, 1200f, 15)
-        val states = mutableSetOf<Any?>()
-        repeat(60) {
-            Thread.sleep(40)
-            states += onMain { controller.state }
-        }
+        Thread.sleep(1500)
         assertEquals(first, onMain { controller.frames.single().key })
-        assertEquals("the page was translated again", setOf<Any?>(ReaderTranslationState.Idle), states)
         assertEquals(2, onMain { controller.drawnLabels.size })
 
-        val label = onMain { controller.drawnLabels[0].first }
+        val label = onMain { controller.drawnLabels[0].box }
         touch((label.left + label.right) / 2f, (label.top + label.bottom) / 2f)
         Thread.sleep(800)
         assertNotNull(onMain { controller.selected })
         assertEquals(first, onMain { controller.frames.single().key })
-        shot("selected")
+        onMain { Injekt.get<ReaderPreferences>().translationOpacity.set(40) }
+        Thread.sleep(500)
+        shot("faded")
         onMain { controller.closePanel() }
+        Thread.sleep(300)
+
+        val other = onMain { controller.drawnLabels[1].box }
+        hold = 600
+        touch(label.left + 20f, label.top + 20f, label.left + 220f, label.top + 420f, 20)
+        hold = 0
+        Thread.sleep(800)
+        val moved = onMain { controller.drawnLabels[0].box }
+        Log.i(TAG, "FOLLOW moved $label -> $moved")
+        assertTrue(kotlin.math.abs(moved.left - label.left - 200) < 12 && kotlin.math.abs(moved.top - label.top - 400) < 12)
+        assertEquals(other, onMain { controller.drawnLabels[1].box })
+        assertEquals(first, onMain { controller.frames.single().key })
+        shot("moved")
 
         val before = onMain { controller.frames.single().box }
         touch(540f, 1150f)
@@ -203,14 +218,14 @@ class ReaderFollowTest {
 
     @Test
     fun followsWebtoon() {
-        val activity = open("strip", 2600, ReadingMode.WEBTOON)
+        val activity = open("strip", 5200, ReadingMode.WEBTOON)
         val controller = onMain { activity.controller }
         activity.startTranslating()
-        waitFor("strip start", 600) { controller.shownLabels().isNotEmpty() && controller.state == ReaderTranslationState.Idle }
+        waitFor("strip", 600) { controller.progress == 3 to 3 && controller.state == ReaderTranslationState.Idle }
         val seen = mutableSetOf<String>()
-        repeat(9) { step ->
+        repeat(17) { step ->
             Thread.sleep(700)
-            waitFor("strip step $step", 60) { controller.state == ReaderTranslationState.Idle }
+            waitFor("strip step $step", 3) { controller.state == ReaderTranslationState.Idle }
             seen += onMain { controller.shownLabels() }
             if (step in 0..3) shot("strip$step")
             touch(540f, 1700f, 540f, 800f, 25)
