@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.graphics.createBitmap
 import dev.icerock.moko.resources.StringResource
 import eu.kanade.tachiyomi.ui.reader.model.InsertPage
+import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import exh.log.xLogE
@@ -89,6 +90,7 @@ class ReaderTranslationController(
     private val chapterPages: () -> List<ReaderPage>,
     private val canCapture: () -> Boolean,
     private val cancelReaderTouch: (MotionEvent) -> Unit,
+    private val store: TranslationStore,
 ) {
     private val translator by lazy { PageTranslator() }
     private val deepL by lazy { DeepLTranslator() }
@@ -103,7 +105,13 @@ class ReaderTranslationController(
     private var isEngineOff = false
 
     /** The languages and engine that [pages] were translated with. */
-    private var setup: Any? = null
+    private var setup: TranslationSetup? = null
+
+    /** The chapters whose saved translations have been looked for. */
+    private val loadedChapters = mutableSetOf<Long>()
+
+    /** The page to go on from while none is shown, as between chapters. */
+    private var lastShown: PageKey? = null
 
     /** Null while pages aren't being translated. */
     var state by mutableStateOf<ReaderTranslationState?>(null)
@@ -164,20 +172,30 @@ class ReaderTranslationController(
 
     private fun keyOf(frame: PageFrame): Any = if (isOnlyOnScreen(frame)) ScreenKey(frame.key) else frame.key
 
-    fun start() {
-        val current = Triple(sourceLanguage, targetLanguage, preferences.translationEngine.get())
-        if (setup != current) forget { true }
-        setup = current
-        // The chosen engine may work now
-        forget { pages[it]?.provisional == true || (it in aspects && aspects[it] == null) }
+    private fun keyOfEngine(): String? = when (preferences.translationEngine.get()) {
+        TranslationEngine.GEMINI -> preferences.geminiKey.get().trim()
+        TranslationEngine.DEEPL -> preferences.deepLKey.get().trim()
+        TranslationEngine.DEVICE -> null
+    }
 
+    /** @param isAutomatic when the user didn't ask for it, so there is no need to tell that a key is missing */
+    fun start(isAutomatic: Boolean = false) {
         notice = null
-        isEngineOff = false
+        isEngineOff = isAutomatic && keyOfEngine()?.isEmpty() == true
         state = ReaderTranslationState.Idle
         frames = findPages()
         settledFrames = frames
+        forget { it in aspects && aspects[it] == null }
+        pages.keys.toList().forEach(::redoIfProvisional)
         // Wait until the reader bars and the system bars are gone
         settle(BARS_DELAY)
+    }
+
+    /** The chosen engine may work now. The labels stay until there are better ones. */
+    private fun redoIfProvisional(key: Any) {
+        val page = pages[key]?.takeIf { it.provisional && !keyOfEngine().isNullOrEmpty() } ?: return
+        pages[key] = page.copy(covered = emptyList())
+        finished -= key
     }
 
     /** Translates the visible pages again, after changing a language or accepting the download. */
@@ -188,6 +206,38 @@ class ReaderTranslationController(
         val visible = frames.map(::keyOf)
         forget { it in visible }
         start()
+    }
+
+    /** Drops everything that was made for another setup, and gets what was saved of the chapter. */
+    private suspend fun prepare(chapterId: Long?, current: TranslationSetup) {
+        if (setup != current) {
+            forget { true }
+            loadedChapters.clear()
+            setup = current
+        }
+        if (chapterId == null || !loadedChapters.add(chapterId)) return
+        val saved = store.load(chapterId)?.takeIf { it.setup == current } ?: return
+        saved.pages.forEach { page ->
+            val pageKey = PageKey(chapterId, page.index, page.isInserted, page.joinedIndex)
+            val key = if (page.aspect == null) ScreenKey(pageKey) else pageKey
+            if (page.aspect != null) aspects[key] = page.aspect
+            if (page.isFinished) finished += key
+            page.translation?.let { pages[key] = it }
+            redoIfProvisional(key)
+        }
+    }
+
+    private fun save(chapter: ReaderChapter) {
+        val id = chapter.chapter.id ?: return
+        val current = setup ?: return
+        val saved = (pages.keys + finished).mapNotNull { key ->
+            val page = (key as? PageKey) ?: (key as? ScreenKey)?.pageKey as? PageKey
+            if (page?.chapterId != id) return@mapNotNull null
+            // The ones that couldn't be opened will be tried again
+            val aspect = if (key is PageKey) aspects[key] ?: return@mapNotNull null else null
+            SavedPage(page.index, page.isInserted, page.joinedIndex, aspect, key in finished, pages[key])
+        }
+        store.save(id, SavedChapter(current, saved)) { chapter.chapter.read }
     }
 
     private fun forget(condition: (Any) -> Boolean) {
@@ -330,6 +380,7 @@ class ReaderTranslationController(
         val center = (x - page.box.left) / page.box.width to (y - page.box.top) / page.box.height
         val key = keyOf(page)
         pages[key]?.let { pages[key] = it.withMoved(moved.label, center) }
+        chapterPages().firstOrNull()?.let { save(it.chapter) }
     }
 
     /** How far the dragged label was when [drawnLabels] was set. */
@@ -381,30 +432,45 @@ class ReaderTranslationController(
             return false
         }
 
+        frames.firstNotNullOfOrNull { it.key as? PageKey }?.let { lastShown = it }
+        val chapter = chapterPages().filter { it !is InsertPage }
+        // It starts when the first page appears, to know which one it is
+        if (lastShown == null || chapter.isEmpty()) return false
+        val cropBorders = frames.firstOrNull()?.hasCroppedBorders ?: setup?.hasCroppedBorders ?: false
+        prepare(
+            chapter.first().chapter.chapter.id,
+            TranslationSetup(source, target, preferences.translationEngine.get(), cropBorders),
+        )
+
         if (canCapture() && missingOnScreen(frames).isNotEmpty()) return translateScreen(source, target)
 
-        val chapter = chapterPages().filter { it !is InsertPage }
         val keys = chapter.map { PageKey.of(it) }
-        progress = keys.count { it in finished } to keys.size
+        fun isDone(key: Any) = key in finished || (isEngineOff && pages[key]?.provisional == true)
+        progress = keys.count(::isDone) to keys.size
         val shown = frames.mapNotNull { it.key as? PageKey }.filter { it in keys }
-        val current = shown.firstOrNull { it.copy(isInserted = false, joinedIndex = null) !in finished } ?: shown.firstOrNull()
+        val current = shown.firstOrNull { !isDone(it) } ?: shown.firstOrNull()
+            ?: lastShown?.takeIf { it.chapterId == keys.first().chapterId }
         val usesGemini = preferences.translationEngine.get() == TranslationEngine.GEMINI && !isEngineOff
         val next = ChapterOrder.next(
             count = keys.size,
             current = chapter.indexOfFirst { it.index == current?.index }.coerceAtLeast(0),
             group = if (usesGemini) PAGES_AT_ONCE else 1,
-            isDone = { keys[it] in finished },
+            isDone = { isDone(keys[it]) },
         )
         if (next.isEmpty()) {
             if (state !is ReaderTranslationState.Message) state = ReaderTranslationState.Idle
             return false
         }
-        return translatePages(next.map { chapter[it] }, source, target)
+        return translatePages(next.map { chapter[it] }, source, target, cropBorders)
     }
 
-    private suspend fun translatePages(chapter: List<ReaderPage>, source: String, target: String): Boolean {
+    private suspend fun translatePages(
+        chapter: List<ReaderPage>,
+        source: String,
+        target: String,
+        cropBorders: Boolean,
+    ): Boolean {
         state = ReaderTranslationState.Working
-        val cropBorders = frames.firstOrNull()?.hasCroppedBorders == true
         // Not all of a long strip fits in memory
         val parts = mutableListOf<PagePart>()
         suspend fun translateParts(): Boolean {
@@ -445,11 +511,14 @@ class ReaderTranslationController(
             pages[key]?.let { pages[key] = it.completed() }
             finished += key
         }
+        save(chapter.first().chapter)
         return true
     }
 
     private fun add(key: Any, regions: List<TranslatedRegion>, page: TextBox, area: TextBox) {
-        pages[key] = (pages[key] ?: PageTranslation()).plus(regions, page, area, provisional = notice != null)
+        val isProvisional = notice != null || isEngineOff
+        val known = pages[key]?.takeUnless { it.provisional && !isProvisional } ?: PageTranslation()
+        pages[key] = known.plus(regions, page, area, provisional = isProvisional)
     }
 
     private suspend fun read(bitmap: Bitmap, source: String) =
@@ -481,6 +550,7 @@ class ReaderTranslationController(
         val part = PagePart(Unit, bitmap, screen, read(bitmap, source))
         val regions = translate(listOf(part), source, target)?.single() ?: return false
         missingOnScreen(shown).forEach { add(ScreenKey(it.key), regions, it.box, screen) }
+        chapterPages().firstOrNull()?.let { save(it.chapter) }
         return true
     }
 

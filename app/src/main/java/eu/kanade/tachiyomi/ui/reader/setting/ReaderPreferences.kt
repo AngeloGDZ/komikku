@@ -261,6 +261,12 @@ class ReaderPreferences(
     /** Percentage of how much the background of the translations covers the page */
     val translationOpacity: Preference<Int> = preferenceStore.getInt("reader_translation_opacity", 100)
 
+    val translationBlackBackground: Preference<Boolean> =
+        preferenceStore.getBoolean("reader_translation_black_background", false)
+
+    /** Whether chapters in English are translated as soon as they are opened */
+    val translateEnglish: Preference<Boolean> = preferenceStore.getBoolean("reader_translate_english", true)
+
     val translationEngine: Preference<TranslationEngine> =
         preferenceStore.getEnum("reader_translation_engine", TranslationEngine.GEMINI)
     // KMK <--
