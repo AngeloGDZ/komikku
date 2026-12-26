@@ -68,6 +68,7 @@ fun ReaderTranslationOverlay(
     onSelectSource: (String) -> Unit,
     onSelectTarget: (String) -> Unit,
     onDownload: () -> Unit,
+    onRetry: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -105,7 +106,7 @@ fun ReaderTranslationOverlay(
             shadowElevation = 3.dp,
         ) {
             Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
-                StatusContent(state = state, selected = selected, onDownload = onDownload)
+                StatusContent(state = state, selected = selected, onDownload = onDownload, onRetry = onRetry)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     LanguageMenu(
                         selected = sourceLanguage,
@@ -145,6 +146,7 @@ private fun StatusContent(
     state: ReaderTranslationState,
     selected: TranslatedRegion?,
     onDownload: () -> Unit,
+    onRetry: () -> Unit,
 ) {
     val textModifier = Modifier.padding(top = 8.dp)
     when (state) {
@@ -171,7 +173,7 @@ private fun StatusContent(
             modifier = textModifier,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            state.notice?.let { Notice(it) }
+            state.notice?.let { Notice(it, onRetry) }
             Text(text = stringResource(KMR.strings.reader_translate_models_needed))
             Button(onClick = onDownload) {
                 Text(text = stringResource(MR.strings.action_download))
@@ -199,7 +201,7 @@ private fun StatusContent(
             }
         } else {
             Column(modifier = textModifier) {
-                state.notice?.let { Notice(it) }
+                state.notice?.let { Notice(it, onRetry) }
                 Text(
                     text = stringResource(KMR.strings.reader_translate_by, stringResource(state.engine.titleRes)),
                     style = MaterialTheme.typography.bodySmall,
@@ -212,7 +214,7 @@ private fun StatusContent(
 }
 
 @Composable
-private fun Notice(notice: TranslationNotice) {
+private fun Notice(notice: TranslationNotice, onRetry: () -> Unit) {
     Text(
         text = stringResource(notice.text, stringResource(notice.engine.titleRes)),
         style = MaterialTheme.typography.bodyMedium,
@@ -224,6 +226,9 @@ private fun Notice(notice: TranslationNotice) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 3,
         )
+    }
+    TextButton(onClick = onRetry) {
+        Text(text = stringResource(MR.strings.action_retry))
     }
 }
 

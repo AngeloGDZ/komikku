@@ -385,6 +385,7 @@ class ReaderActivity : BaseActivity() {
                             translationController.retry()
                         },
                         onDownload = { translationController.retry(allowDownload = true) },
+                        onRetry = { translationController.retry() },
                         onDismiss = translationController::dismiss,
                     )
                 }

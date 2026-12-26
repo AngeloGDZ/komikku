@@ -229,6 +229,6 @@ class ReaderTranslationController(
 
     companion object {
         private val CAPTURE_DELAY = 450.milliseconds
-        private const val JPEG_QUALITY = 90
+        private const val JPEG_QUALITY = 80
     }
 }

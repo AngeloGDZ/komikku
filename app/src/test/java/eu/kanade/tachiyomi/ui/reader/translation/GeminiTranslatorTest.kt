@@ -18,8 +18,11 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.io.IOException
+import java.net.SocketTimeoutException
 
 class GeminiTranslatorTest {
 
@@ -105,9 +108,28 @@ class GeminiTranslatorTest {
 
     @Test
     fun `uses the other model when one is out of requests`() = runTest {
-        val translator = translator { if ("3.8" in it.url.toString()) 429 to "{}" else answer(page) }
+        val translator = translator { if ("3.6" in it.url.toString()) 429 to "{}" else answer(page) }
         assertEquals(3, translator.run().size)
         assertEquals(2, requests.size)
+    }
+
+    @Test
+    fun `leaves a slow model for the end`() = runTest {
+        val translator = translator {
+            if ("3.6" in it.url.toString()) throw SocketTimeoutException("timeout")
+            answer(page)
+        }
+        assertEquals(3, translator.run().size)
+        translator.translate(byteArrayOf(1), 1000, 2000, texts.take(1), "en", "es", "secret")
+        assertEquals(3, requests.size)
+        assertEquals(1, requests.count { "3.6" in it.url.toString() })
+    }
+
+    @Test
+    fun `tells that every model timed out`() = runTest {
+        val error = assertThrows<IOException> { translator { throw SocketTimeoutException("timeout") }.run() }
+        assertTrue(error.isTimeout())
+        assertEquals(3, requests.size)
     }
 
     @Test
