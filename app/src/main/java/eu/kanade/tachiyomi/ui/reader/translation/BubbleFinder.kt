@@ -97,7 +97,7 @@ object BubbleFinder {
             !letters.has(x, y) &&
                 (
                     difference(pixels[index], color) > FREE_DIFFERENCE ||
-                        rivals.any { it.distanceTo(x, y) <= text.distanceTo(x, y) }
+                        rivals.any { it.squaredDistanceTo(x, y) <= text.squaredDistanceTo(x, y) }
                     )
         }
         val free = Free(blocked, area, image, reach = (EDGE * scale).roundToInt().coerceAtLeast(2))
@@ -187,13 +187,6 @@ object BubbleFinder {
     )
 
     private fun TextBox.has(x: Int, y: Int) = x in left until right && y in top until bottom
-
-    /** Squared, as it's only for comparing. */
-    private fun TextBox.distanceTo(x: Int, y: Int): Long {
-        val dx = max(0, max(left - x, x - right)).toLong()
-        val dy = max(0, max(top - y, y - bottom)).toLong()
-        return dx * dx + dy * dy
-    }
 
     private fun difference(a: Int, b: Int) = max(
         abs((a shr 16 and 0xFF) - (b shr 16 and 0xFF)),

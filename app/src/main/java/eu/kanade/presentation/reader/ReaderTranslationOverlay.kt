@@ -85,7 +85,7 @@ import kotlin.time.Duration
 import kotlin.time.DurationUnit
 
 /**
- * Shows the translations beside their bubbles while the reader is used as always, and a button for its options. It must
+ * Shows the translations that the user asks for over their bubbles while the reader is used as always, and a button for its options. It must
  * not take any touch outside of the button and the panel, so taps on labels go through the [controller].
  */
 @Composable
@@ -116,7 +116,7 @@ fun ReaderTranslationOverlay(
         if (!showPanel) return@Box
 
         val needsAttention = state is ReaderTranslationState.Message || state == ReaderTranslationState.ModelsNeeded ||
-            controller.selected != null || (notice != null && notice != seenNotice)
+            (notice != null && notice != seenNotice)
         DisposableEffect(Unit) {
             onDispose { controller.panel = null }
         }
@@ -174,7 +174,6 @@ fun ReaderTranslationOverlay(
                     state = state,
                     notice = notice,
                     engine = controller.engine,
-                    selected = controller.selected,
                     onDownload = { controller.retry(allowDownload = true) },
                     onRetry = { controller.retry() },
                 )
@@ -272,7 +271,6 @@ private fun StatusContent(
     state: ReaderTranslationState,
     notice: TranslationNotice?,
     engine: TranslationEngine?,
-    selected: PageLabel?,
     onDownload: () -> Unit,
     onRetry: () -> Unit,
 ) {
@@ -320,25 +318,14 @@ private fun StatusContent(
                 )
             }
         }
-        ReaderTranslationState.Idle -> if (selected != null) {
-            Column(modifier = textModifier) {
+        ReaderTranslationState.Idle -> Column(modifier = textModifier) {
+            notice?.let { Notice(it, onRetry) }
+            engine?.let {
                 Text(
-                    text = selected.original,
+                    text = stringResource(KMR.strings.reader_translate_by, stringResource(it.titleRes)),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Text(text = selected.translated, style = MaterialTheme.typography.bodyMedium)
-            }
-        } else {
-            Column(modifier = textModifier) {
-                notice?.let { Notice(it, onRetry) }
-                engine?.let {
-                    Text(
-                        text = stringResource(KMR.strings.reader_translate_by, stringResource(it.titleRes)),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
             }
         }
         ReaderTranslationState.Capturing -> Unit
@@ -631,7 +618,7 @@ private fun TranslationLabels(
                 )
             }
         }
-        val description = remember(placed) { placed.joinToString("\n") { it.label.translated } }
+        val description = placed.filter { controller.isShown(it.pageKey, it.label) }.joinToString("\n") { it.label.translated }
 
         Canvas(
             modifier = Modifier
@@ -642,7 +629,7 @@ private fun TranslationLabels(
             val corner = CornerRadius(6.dp.toPx())
             val pages = controller.frames.associate { it.key to it.box }
             val dragged = controller.dragged
-            val drawn = placed.mapNotNull { item ->
+            val all = placed.mapNotNull { item ->
                 val page = pages[item.pageKey] ?: return@mapNotNull null
                 val isDragged = dragged?.pageKey == item.pageKey && dragged.label == item.label
                 val offset = if (isDragged) dragged.x to dragged.y else 0 to 0
@@ -651,7 +638,16 @@ private fun TranslationLabels(
                     .let { TextBox(it.left + offset.first, it.top + offset.second, it.right + offset.first, it.bottom + offset.second) }
                 Triple(item, box, isDragged)
             }
-            controller.drawnLabels = drawn.map { (item, box, _) -> DrawnLabel(box, item.pageKey, item.label) }
+            controller.drawnLabels = all.map { (item, box, _) ->
+                DrawnLabel(
+                    box = box,
+                    source = item.label.source.on(pages.getValue(item.pageKey)),
+                    pageKey = item.pageKey,
+                    label = item.label,
+                    isShown = controller.isShown(item.pageKey, item.label),
+                )
+            }
+            val drawn = all.filter { (item, _, _) -> controller.isShown(item.pageKey, item.label) }
             controller.lastDrawnDrag = dragged?.let { it.x to it.y } ?: (0 to 0)
 
             // The ones that aren't over their text need to tell which one it is
