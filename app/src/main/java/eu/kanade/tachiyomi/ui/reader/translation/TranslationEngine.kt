@@ -10,6 +10,14 @@ enum class TranslationEngine(val titleRes: StringResource) {
     DEVICE(KMR.strings.reader_translate_engine_device),
 }
 
+/** The color behind the translations. */
+enum class TranslationBackground(val titleRes: StringResource) {
+    /** The one that the page has there. */
+    PAGE(KMR.strings.reader_translate_page_background),
+    WHITE(KMR.strings.reader_translate_white),
+    BLACK(KMR.strings.reader_translate_black),
+}
+
 /** Why the [engine] that the user chose wasn't used. The [text] takes the name of the engine. */
 data class TranslationNotice(val engine: TranslationEngine, val text: StringResource, val detail: String? = null) {
 

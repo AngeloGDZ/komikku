@@ -32,8 +32,13 @@ data class SavedPage(
     val translation: PageTranslation? = null,
 )
 
+/** @param names how the names in it were translated */
 @Serializable
-data class SavedChapter(val setup: TranslationSetup, val pages: List<SavedPage>)
+data class SavedChapter(
+    val setup: TranslationSetup,
+    val pages: List<SavedPage>,
+    val names: Map<String, String> = emptyMap(),
+)
 
 /** Keeps the translations of the chapters that haven't been read yet, one file for each. */
 class TranslationStore(private val folder: File) {

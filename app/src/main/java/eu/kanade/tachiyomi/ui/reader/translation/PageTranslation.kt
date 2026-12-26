@@ -31,13 +31,17 @@ data class PageBox(val left: Float, val top: Float, val right: Float, val bottom
 /** Where the page that [key] identifies is on the screen now. It may be partly outside. */
 data class PageFrame(val key: Any, val box: TextBox, val hasCroppedBorders: Boolean = false)
 
-/** @param movedTo the center that the user gave to it, in fractions of the page as well */
+/**
+ * @param movedTo the center that the user gave to it, in fractions of the page as well
+ * @param space where the translation can be written, or null if it wasn't looked for
+ */
 @Serializable
 data class PageLabel(
     val original: String,
     val translated: String,
     val source: PageBox,
     val movedTo: Pair<Float, Float>? = null,
+    val space: PageSpace? = null,
 )
 
 /**
@@ -91,7 +95,14 @@ data class PageTranslation(
             inPage && !isCut && known.none { it.isSameAs(box) }
         }
         return PageTranslation(
-            labels = labels + added.map { PageLabel(it.original, it.translated, PageBox.of(it.source, page)) },
+            labels = labels + added.map { region ->
+                PageLabel(
+                    original = region.original,
+                    translated = region.translated,
+                    source = PageBox.of(region.source, page),
+                    space = region.space?.let { PageSpace.of(it, page) },
+                )
+            },
             covered = covered + PageBox.of(whole, page),
             provisional = this.provisional || provisional,
         )

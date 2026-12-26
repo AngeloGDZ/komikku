@@ -25,10 +25,12 @@ import org.junit.jupiter.api.assertThrows
 import java.io.IOException
 import java.net.SocketTimeoutException
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 
 class GeminiTranslatorTest {
 
     private val requests = mutableListOf<Request>()
+    private val time = TestTimeSource()
     private val texts = listOf(
         PageText("At this rate", TextBox(100, 200, 300, 400)),
         PageText("Pr0blfm", TextBox(500, 200, 700, 400)),
@@ -48,7 +50,10 @@ class GeminiTranslatorTest {
                     .build()
             }
             .build(),
+        time,
     )
+
+    private fun bodyOf(request: Request) = Buffer().also { request.body!!.writeTo(it) }.readUtf8()
 
     private fun answer(page: String) = 200 to buildJsonObject {
         putJsonArray("candidates") {
@@ -75,7 +80,7 @@ class GeminiTranslatorTest {
     }.toString()
 
     private suspend fun GeminiTranslator.run() =
-        translate(listOf(GeminiImage(byteArrayOf(1, 2, 3), 1000, 2000, texts)), "en", "es", "secret").single()
+        translate(listOf(GeminiImage(byteArrayOf(1, 2, 3), 1000, 2000, texts)), "en", "es", "secret").pages.single()
 
     private val page = """{"bubbles":[
         {"id":0,"box_2d":[0,0,9,9],"original":"At this rate","translation":"A este paso"},
@@ -97,7 +102,7 @@ class GeminiTranslatorTest {
 
         val request = requests.single()
         assertEquals("secret", request.header("x-goog-api-key"))
-        val body = Json.parseToJsonElement(Buffer().also { request.body!!.writeTo(it) }.readUtf8()).jsonObject
+        val body = Json.parseToJsonElement(bodyOf(request)).jsonObject
         val parts = body.getValue("contents").jsonArray[0].jsonObject.getValue("parts").jsonArray
         assertEquals("AQID", parts[0].jsonObject.getValue("inlineData").jsonObject.getValue("data").jsonPrimitive.content)
         assertEquals(
@@ -118,7 +123,7 @@ class GeminiTranslatorTest {
             )
         }
         val images = List(3) { GeminiImage(byteArrayOf(1), 1000, 2000, texts) }
-        val regions = translator.translate(images, "en", "es", "secret")
+        val regions = translator.translate(images, "en", "es", "secret").pages
         assertEquals(listOf(listOf("Uno"), listOf("Dos"), emptyList()), regions.map { page -> page.map { it.translated } })
     }
 
@@ -134,7 +139,7 @@ class GeminiTranslatorTest {
 
     @Test
     fun `uses the other model when one is out of requests`() = runTest {
-        val translator = translator { if ("3.6" in it.url.toString()) 429 to "{}" else answer(page) }
+        val translator = translator { if ("3.5-flash-lite" in it.url.toString()) 429 to "{}" else answer(page) }
         assertEquals(3, translator.run().size)
         assertEquals(2, requests.size)
     }
@@ -142,20 +147,71 @@ class GeminiTranslatorTest {
     @Test
     fun `leaves a slow model for the end`() = runTest {
         val translator = translator {
-            if ("3.6" in it.url.toString()) throw SocketTimeoutException("timeout")
+            if ("3.5-flash-lite" in it.url.toString()) throw SocketTimeoutException("timeout")
             answer(page)
         }
         assertEquals(3, translator.run().size)
         translator.run()
         assertEquals(3, requests.size)
-        assertEquals(1, requests.count { "3.6" in it.url.toString() })
+        assertEquals(1, requests.count { "3.5-flash-lite" in it.url.toString() })
     }
 
     @Test
     fun `tells that every model timed out`() = runTest {
         val error = assertThrows<IOException> { translator { throw SocketTimeoutException("timeout") }.run() }
         assertTrue(error.isTimeout())
-        assertEquals(3, requests.size)
+        assertEquals(4, requests.size)
+    }
+
+    @Test
+    fun `the answer only needs what is new`() = runTest {
+        val translator = translator {
+            answer("""{"bubbles":[{"id":0,"translation":"A este paso, problema","joined":[1]}]}""")
+        }
+        val expected = TranslatedRegion("At this rate Pr0blfm", "A este paso, problema", TextBox(100, 200, 700, 400))
+        assertEquals(listOf(expected), translator.run())
+    }
+
+    @Test
+    fun `names are kept between pages`() = runTest {
+        val translator = translator {
+            answer("""{"bubbles":[],"names":[{"original":"Saboko","translation":"Saboko"},{"original":"","translation":"x"}]}""")
+        }
+        val image = GeminiImage(byteArrayOf(1), 1000, 2000, texts)
+        val result = translator.translate(listOf(image), "en", "es", "secret", mapOf("Demon Lord" to "Señora demonio"))
+        assertEquals(mapOf("Saboko" to "Saboko"), result.names)
+        assertTrue("Demon Lord = Señora demonio" in bodyOf(requests.single()))
+    }
+
+    @Test
+    fun `Gemma gets the texts without the image`() = runTest {
+        val translator = translator { if ("gemma" in it.url.toString()) answer(page) else 503 to "{}" }
+        assertEquals("A este paso", translator.run().first().translated)
+        assertTrue("inlineData" in bodyOf(requests.first()))
+        assertTrue("inlineData" !in bodyOf(requests.last()))
+    }
+
+    @Test
+    fun `an answer that was cut is asked to another model`() = runTest {
+        val translator = translator {
+            if ("3.5-flash-lite" in it.url.toString()) answer("""{"bubbles":[{"id":0,"transl""") else answer(page)
+        }
+        assertEquals(3, translator.run().size)
+    }
+
+    @Test
+    fun `waits for the limit without asking again`() = runTest {
+        val limit = """{"error":{"message":"Quota","details":[{"retryDelay":"34s"}]}}"""
+        val translator = translator { 429 to limit }
+        assertThrows<GeminiException> { translator.run() }
+        val asked = requests.size
+        time += 10.seconds
+        val error = assertThrows<GeminiException> { translator.run() }
+        assertEquals(24.seconds, error.retryAfter)
+        assertEquals(asked, requests.size)
+        time += 25.seconds
+        assertThrows<GeminiException> { translator.run() }
+        assertTrue(requests.size > asked)
     }
 
     @Test

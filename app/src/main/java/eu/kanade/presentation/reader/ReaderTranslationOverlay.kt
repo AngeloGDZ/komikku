@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Translate
@@ -42,8 +43,10 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -60,13 +63,16 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import eu.kanade.tachiyomi.ui.reader.translation.BubbleSpace
 import eu.kanade.tachiyomi.ui.reader.translation.DrawnLabel
 import eu.kanade.tachiyomi.ui.reader.translation.PageBox
 import eu.kanade.tachiyomi.ui.reader.translation.PageLabel
 import eu.kanade.tachiyomi.ui.reader.translation.PageTranslator
 import eu.kanade.tachiyomi.ui.reader.translation.ReaderTranslationController
 import eu.kanade.tachiyomi.ui.reader.translation.ReaderTranslationState
+import eu.kanade.tachiyomi.ui.reader.translation.ShapedText
 import eu.kanade.tachiyomi.ui.reader.translation.TextBox
+import eu.kanade.tachiyomi.ui.reader.translation.TranslationBackground
 import eu.kanade.tachiyomi.ui.reader.translation.TranslationEngine
 import eu.kanade.tachiyomi.ui.reader.translation.TranslationNotice
 import tachiyomi.i18n.MR
@@ -75,6 +81,8 @@ import tachiyomi.presentation.core.components.material.Slider
 import tachiyomi.presentation.core.i18n.stringResource
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlin.time.Duration
+import kotlin.time.DurationUnit
 
 /**
  * Shows the translations beside their bubbles while the reader is used as always, and a button for its options. It must
@@ -90,8 +98,8 @@ fun ReaderTranslationOverlay(
     showPanel: Boolean,
     opacity: Int,
     onChangeOpacity: (Int) -> Unit,
-    isBlack: Boolean,
-    onChangeBlack: (Boolean) -> Unit,
+    background: TranslationBackground,
+    onChangeBackground: (TranslationBackground) -> Unit,
     onSelectSource: (String) -> Unit,
     onSelectTarget: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -104,7 +112,7 @@ fun ReaderTranslationOverlay(
     if (state == ReaderTranslationState.Capturing) return
 
     Box(modifier = modifier.fillMaxSize()) {
-        TranslationLabels(controller = controller, opacity = opacity / 100f, isBlack = isBlack)
+        TranslationLabels(controller = controller, opacity = opacity / 100f, background = background)
         if (!showPanel) return@Box
 
         val needsAttention = state is ReaderTranslationState.Message || state == ReaderTranslationState.ModelsNeeded ||
@@ -178,9 +186,20 @@ fun ReaderTranslationOverlay(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                controller.timing?.let {
+                    Text(
+                        text = stringResource(
+                            KMR.strings.reader_translate_timing,
+                            seconds(it.reading),
+                            seconds(it.translating),
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
                         text = stringResource(KMR.strings.reader_translate_opacity),
@@ -194,18 +213,13 @@ fun ReaderTranslationOverlay(
                         modifier = Modifier.weight(1f),
                     )
                     Text(text = "$opacity%", style = MaterialTheme.typography.bodySmall)
-                    BackgroundButton(
-                        color = Color.White,
-                        name = stringResource(KMR.strings.reader_translate_white),
-                        isSelected = !isBlack,
-                        onClick = { onChangeBlack(false) },
-                    )
-                    BackgroundButton(
-                        color = Color.Black,
-                        name = stringResource(KMR.strings.reader_translate_black),
-                        isSelected = isBlack,
-                        onClick = { onChangeBlack(true) },
-                    )
+                    TranslationBackground.entries.forEach {
+                        BackgroundButton(
+                            background = it,
+                            isSelected = it == background,
+                            onClick = { onChangeBackground(it) },
+                        )
+                    }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     LanguageMenu(
@@ -332,7 +346,8 @@ private fun StatusContent(
 }
 
 @Composable
-private fun BackgroundButton(color: Color, name: String, isSelected: Boolean, onClick: () -> Unit) {
+private fun BackgroundButton(background: TranslationBackground, isSelected: Boolean, onClick: () -> Unit) {
+    val name = stringResource(background.titleRes)
     Surface(
         selected = isSelected,
         onClick = onClick,
@@ -340,12 +355,20 @@ private fun BackgroundButton(color: Color, name: String, isSelected: Boolean, on
             .size(28.dp)
             .semantics { contentDescription = name },
         shape = CircleShape,
-        color = color,
+        color = when (background) {
+            TranslationBackground.PAGE -> MaterialTheme.colorScheme.surfaceVariant
+            TranslationBackground.WHITE -> Color.White
+            TranslationBackground.BLACK -> Color.Black
+        },
         border = BorderStroke(
             width = if (isSelected) 3.dp else 1.dp,
             color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
         ),
-    ) {}
+    ) {
+        if (background == TranslationBackground.PAGE) {
+            Icon(imageVector = Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.padding(6.dp))
+        }
+    }
 }
 
 @Composable
@@ -415,29 +438,99 @@ private fun LanguageMenu(
     }
 }
 
+private fun seconds(duration: Duration): String =
+    String.format(Locale.getDefault(), "%.1f", duration.toDouble(DurationUnit.SECONDS))
+
 private fun displayName(language: String): String =
     Locale.forLanguageTag(language).displayLanguage.replaceFirstChar { it.titlecase() }
 
 /** Below this the text can't be read over the art. */
 private const val MIN_OPACITY = 20
 
-/** The size of a label and its text, for one width of its page. */
-private class FittedLabel(val width: Int, val height: Int, val text: TextLayoutResult)
+/** A piece of the text of a label, with its [center] from the one of the label's source. */
+private class FittedText(val layout: TextLayoutResult, val center: Offset)
 
-/** A label with its [box] for where its page was at [page]. */
+/**
+ * A label for one width of its page.
+ *
+ * @param box where it is from the center of its source
+ * @param size of the text, in pixels
+ * @param isInBubble whether what is around it is as plain as a label, so only the original text has to be covered
+ */
+private class FittedLabel(val box: TextBox, val texts: List<FittedText>, val size: Float, val isInBubble: Boolean)
+
+/** A label with its [box], and the [center] that its texts refer to, for where its page was at [page]. */
 private class PlacedLabel(
     val label: PageLabel,
     val pageKey: Any,
     val page: TextBox,
     val box: TextBox,
-    val text: TextLayoutResult,
+    val center: Offset,
+    val fit: FittedLabel,
 )
+
+/** Writes the text in all of the free [space] of the bubble, or returns null if it would be too small to read. */
+private fun TextMeasurer.fitInBubble(
+    text: String,
+    source: TextBox,
+    space: BubbleSpace,
+    style: TextStyle,
+    density: Density,
+): FittedLabel? = with(density) {
+    fun measure(text: String, size: Float) = measure(
+        text = text,
+        style = style.copy(fontSize = size.toSp()),
+        softWrap = false,
+        maxLines = 1,
+    )
+
+    fun widthOf(text: String) = measure(text, MEASURED_TEXT).size.width / MEASURED_TEXT * WIDTH_MARGIN
+
+    val smallest = READABLE_TEXT.sp.toPx().roundToInt()
+    val shaped = ShapedText.fit(
+        text = text,
+        space = space,
+        source = source,
+        sizes = smallest..biggestText(space, density).roundToInt().coerceAtLeast(smallest),
+        spaceWidth = widthOf("a a") - widthOf("aa"),
+        widthOf = ::widthOf,
+    ) ?: return null
+    val texts = shaped.lines.map { line ->
+        FittedText(
+            layout = measure(line.text, shaped.size),
+            center = Offset(line.centerX, line.top + shaped.lineHeight / 2) - source.center,
+        )
+    }
+    val padding = 3.dp.roundToPx()
+    val halfWidth = maxOf(source.width / 2f, texts.maxOf { it.layout.size.width } / 2f).roundToInt() + padding
+    val halfHeight = maxOf(source.height / 2f, texts.size * shaped.lineHeight / 2f).roundToInt() + padding
+    FittedLabel(TextBox(-halfWidth, -halfHeight, halfWidth, halfHeight), texts, shaped.size, isInBubble = true)
+}
+
+/** The original one is a good measure, as capitals fill its lines. Otherwise short texts would become huge. */
+private fun biggestText(space: BubbleSpace?, density: Density): Float = with(density) {
+    val original = space?.lineHeight ?: 0
+    if (original > 0) original * MAX_ENLARGEMENT else MAX_TEXT.sp.toPx()
+}
+
+private fun TextMeasurer.fit(text: String, source: TextBox, space: BubbleSpace?, style: TextStyle, density: Density): FittedLabel {
+    val over = fitOver(text, source, space, style, density)
+    val inBubble = space?.let { fitInBubble(text, source, it, style, density) } ?: return over
+    val isOverBigger = over.box.height <= source.height * 1.1f && over.size > inBubble.size * 1.05f
+    return if (isOverBigger) over else inBubble
+}
 
 /**
  * Finds the biggest text that fits over the [source], and makes the label bigger than it only when the text would be too
  * small to read.
  */
-private fun TextMeasurer.fit(text: String, source: TextBox, style: TextStyle, density: Density): FittedLabel {
+private fun TextMeasurer.fitOver(
+    text: String,
+    source: TextBox,
+    space: BubbleSpace?,
+    style: TextStyle,
+    density: Density,
+): FittedLabel {
     val padding = with(density) { 3.dp.roundToPx() }
 
     fun measure(size: Int, width: Int) = measure(
@@ -450,6 +543,14 @@ private fun TextMeasurer.fit(text: String, source: TextBox, style: TextStyle, de
         // Words aren't broken unless there is no other way
         size.height <= height && multiParagraph.minIntrinsicWidth <= width
 
+    fun label(width: Int, height: Int, text: TextLayoutResult, size: Int) = FittedLabel(
+        box = TextBox(-width / 2, -height / 2, width - width / 2, height - height / 2),
+        texts = listOf(FittedText(text, Offset.Zero)),
+        size = with(density) { size.sp.toPx() },
+        isInBubble = false,
+    )
+
+    val biggest = with(density) { biggestText(space, density).toSp().value.toInt() }.coerceIn(READABLE_TEXT, MAX_TEXT)
     val minimumWidth = with(density) { MIN_LABEL_WIDTH.roundToPx() }
     val covering = maxOf(source.width + padding * 2, minimumWidth)
     for (growth in LABEL_GROWTH) {
@@ -458,7 +559,7 @@ private fun TextMeasurer.fit(text: String, source: TextBox, style: TextStyle, de
         var best = measure(READABLE_TEXT, width - padding * 2)
         if (!best.fits(width - padding * 2, height - padding * 2)) continue
         var low = READABLE_TEXT
-        var high = MAX_TEXT
+        var high = biggest
         while (low < high) {
             val middle = (low + high + 1) / 2
             val candidate = measure(middle, width - padding * 2)
@@ -469,21 +570,23 @@ private fun TextMeasurer.fit(text: String, source: TextBox, style: TextStyle, de
                 high = middle - 1
             }
         }
-        return FittedLabel(width, height, best)
+        return label(width, height, best, low)
     }
     val width = (covering * LABEL_GROWTH.last()).roundToInt()
     val smallest = measure(MIN_TEXT, width - padding * 2)
-    return FittedLabel(width, maxOf(source.height, smallest.size.height) + padding * 2, smallest)
+    return label(width, maxOf(source.height, smallest.size.height) + padding * 2, smallest, MIN_TEXT)
 }
 
 @Composable
-private fun TranslationLabels(controller: ReaderTranslationController, opacity: Float, isBlack: Boolean) {
+private fun TranslationLabels(
+    controller: ReaderTranslationController,
+    opacity: Float,
+    background: TranslationBackground,
+) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val screen = TextBox(0, 0, constraints.maxWidth, constraints.maxHeight)
         val density = LocalDensity.current
         val measurer = rememberTextMeasurer(cacheSize = 0)
-        val textColor = if (isBlack) Color.White else Color.Black
-        val labelColor = if (isBlack) Color.Black else Color.White
         val lineColor = MaterialTheme.colorScheme.primary
         val style = MaterialTheme.typography.bodySmall.copy(
             lineHeight = 1.15.em,
@@ -502,7 +605,7 @@ private fun TranslationLabels(controller: ReaderTranslationController, opacity: 
                 val source = label.source.on(page)
                 if (source.overlapArea(screen) == 0L && label.movedTo == null) return@mapNotNull null
                 val fit = fitted.getOrPut(Triple(label.translated, label.source, page.width)) {
-                    measurer.fit(label.translated, source, style, density)
+                    measurer.fit(label.translated, source, label.space?.on(page), style, density)
                 }
                 val moved = label.movedTo
                 val center = if (moved != null) {
@@ -510,14 +613,22 @@ private fun TranslationLabels(controller: ReaderTranslationController, opacity: 
                 } else {
                     source.center
                 }
-                var left = (center.x - fit.width / 2f).roundToInt()
-                var top = (center.y - fit.height / 2f).roundToInt()
-                if (moved == null) {
+                val box = fit.box
+                var left = (center.x + box.left).roundToInt()
+                var top = (center.y + box.top).roundToInt()
+                if (moved == null && !fit.isInBubble) {
                     // What it grows must not go out of the page
-                    left = left.coerceIn(page.left, maxOf(page.left, page.right - fit.width))
-                    top = top.coerceIn(page.top, maxOf(page.top, page.bottom - fit.height))
+                    left = left.coerceIn(page.left, maxOf(page.left, page.right - box.width))
+                    top = top.coerceIn(page.top, maxOf(page.top, page.bottom - box.height))
                 }
-                PlacedLabel(label, frame.key, page, TextBox(left, top, left + fit.width, top + fit.height), fit.text)
+                PlacedLabel(
+                    label = label,
+                    pageKey = frame.key,
+                    page = page,
+                    box = TextBox(left, top, left + box.width, top + box.height),
+                    center = Offset((left - box.left).toFloat(), (top - box.top).toFloat()),
+                    fit = fit,
+                )
             }
         }
         val description = remember(placed) { placed.joinToString("\n") { it.label.translated } }
@@ -549,22 +660,55 @@ private fun TranslationLabels(controller: ReaderTranslationController, opacity: 
                 drawRoundRect(lineColor, source.topLeft, source.size, corner, Stroke(stroke), alpha = opacity)
                 drawLine(lineColor, source.center, box.center, stroke, alpha = opacity * 0.5f)
             }
-            drawn.forEach { (item, box, isDragged) ->
-                drawRoundRect(labelColor, box.topLeft, box.size, corner, alpha = opacity)
-                if (isDragged) drawRoundRect(lineColor, box.topLeft, box.size, corner, Stroke(stroke))
-                val scale = box.width.toFloat() / item.box.width
-                val size = Size(item.text.size.width.toFloat(), item.text.size.height.toFloat())
-                withTransform({
-                    translate(box.center.x - size.width * scale / 2, box.center.y - size.height * scale / 2)
-                    scale(scale, scale, pivot = Offset.Zero)
-                }) {
-                    drawText(item.text, color = textColor)
+            // All of the backgrounds go first, to not cover the text of another label
+            val (above, still) = drawn.partition { (item, _, isDragged) -> isDragged || item.label.movedTo != null }
+            still.forEach { (item, box, _) ->
+                val area = if (background == TranslationBackground.PAGE && item.fit.isInBubble) {
+                    item.label.source.on(pages.getValue(item.pageKey)).grown(2.dp.roundToPx())
+                } else {
+                    box
                 }
+                drawRoundRect(background.colorFor(item.label), area.topLeft, area.size, corner, alpha = opacity)
+            }
+            still.forEach { (item, box, _) -> drawLabelText(item, box, background) }
+            above.forEach { (item, box, isDragged) ->
+                drawRoundRect(background.colorFor(item.label), box.topLeft, box.size, corner, alpha = opacity)
+                if (isDragged) drawRoundRect(lineColor, box.topLeft, box.size, corner, Stroke(stroke))
+                drawLabelText(item, box, background)
             }
         }
     }
 }
 
+private fun TranslationBackground.colorFor(label: PageLabel): Color = when (this) {
+    TranslationBackground.PAGE -> label.space?.let { Color(it.color) } ?: Color.White
+    TranslationBackground.WHITE -> Color.White
+    TranslationBackground.BLACK -> Color.Black
+}
+
+/** Draws the text of the label that is now at [box], which may have another size than when it was fitted. */
+private fun DrawScope.drawLabelText(item: PlacedLabel, box: TextBox, background: TranslationBackground) {
+    val color = if (background.colorFor(item.label).luminance() > MIN_LIGHT) Color.Black else Color.White
+    val scale = box.width.toFloat() / item.box.width
+    withTransform({
+        translate(box.left.toFloat(), box.top.toFloat())
+        scale(scale, scale, pivot = Offset.Zero)
+    }) {
+        item.fit.texts.forEach { text ->
+            val center = item.center + text.center - item.box.topLeft
+            val size = text.layout.size
+            drawText(text.layout, color = color, topLeft = Offset(center.x - size.width / 2f, center.y - size.height / 2f))
+        }
+    }
+}
+
+/** How light a background is when black and white can be read the same over it. */
+private const val MIN_LIGHT = 0.18f
+
+/** Enough to not depend on how the widths are rounded. */
+private const val MEASURED_TEXT = 100f
+private const val WIDTH_MARGIN = 1.03f
+private const val MAX_ENLARGEMENT = 1.3f
 private const val MAX_TEXT = 22
 private const val READABLE_TEXT = 10
 private const val MIN_TEXT = 9
@@ -575,3 +719,5 @@ private val LABEL_GROWTH = listOf(1f, 1.2f, 1.45f, 1.7f)
 private val TextBox.topLeft get() = Offset(left.toFloat(), top.toFloat())
 private val TextBox.size get() = Size(width.toFloat(), height.toFloat())
 private val TextBox.center get() = Offset((left + right) / 2f, (top + bottom) / 2f)
+
+private fun TextBox.grown(by: Int) = TextBox(left - by, top - by, right + by, bottom + by)
