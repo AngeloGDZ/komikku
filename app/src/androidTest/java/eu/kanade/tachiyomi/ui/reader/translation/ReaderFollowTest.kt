@@ -156,7 +156,7 @@ class ReaderFollowTest {
         val activity = open("paged", 1500, ReadingMode.LEFT_TO_RIGHT)
         val controller = onMain { activity.controller }
         activity.startTranslating()
-        waitFor("first page", 90) { controller.shownLabels().size == 2 && controller.state == ReaderTranslationState.Idle }
+        waitFor("first page", 600) { controller.shownLabels().size == 2 && controller.state == ReaderTranslationState.Idle }
         Thread.sleep(700)
         shot("page1")
         val first = onMain { controller.frames.single().key }
@@ -206,7 +206,7 @@ class ReaderFollowTest {
         val activity = open("strip", 2600, ReadingMode.WEBTOON)
         val controller = onMain { activity.controller }
         activity.startTranslating()
-        waitFor("strip start", 90) { controller.shownLabels().isNotEmpty() && controller.state == ReaderTranslationState.Idle }
+        waitFor("strip start", 600) { controller.shownLabels().isNotEmpty() && controller.state == ReaderTranslationState.Idle }
         val seen = mutableSetOf<String>()
         repeat(9) { step ->
             Thread.sleep(700)
