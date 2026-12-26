@@ -15,6 +15,8 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.io.InterruptedIOException
 import java.util.Base64
 import java.util.Locale
 import kotlin.time.Duration.Companion.seconds
@@ -24,9 +26,18 @@ import kotlin.time.Duration.Companion.seconds
  * image, so it can correct what the recognizer misread and add what it missed. It has its own [client], because the
  * shared one writes the headers, and so the key, to the log when extra logging is on.
  */
-class GeminiTranslator(
-    private val client: OkHttpClient = OkHttpClient.Builder().readTimeout(60.seconds).build(),
-) {
+class GeminiTranslator(client: OkHttpClient = OkHttpClient()) {
+
+    /** Only the time of the whole call counts, as the answer comes all at once after a long silence. */
+    private val client = client.newBuilder()
+        .readTimeout(MODEL_TIMEOUT)
+        .writeTimeout(MODEL_TIMEOUT)
+        .callTimeout(MODEL_TIMEOUT)
+        .build()
+
+    /** The ones that fail go last, to not wait for them again on the next page. */
+    private val models = MODELS.toMutableList()
+
     private val json = Json { ignoreUnknownKeys = true }
 
     /** Requests are limited, so closing and opening the translation of the same page doesn't send it again. */
@@ -56,15 +67,20 @@ class GeminiTranslator(
     }
 
     private suspend fun request(body: String, key: String): String {
-        var failure: GeminiException? = null
-        for (model in MODELS) {
+        var failure: Exception? = null
+        for (model in models.toList()) {
             try {
                 return send(model, body, key)
             } catch (e: GeminiException) {
-                failure = e
                 // Each model has its own limits, and one of them may be overloaded or retired
                 if (e.code != NOT_FOUND && e.code != TOO_MANY_REQUESTS && e.code < SERVER_ERROR) throw e
+                failure = e
+            } catch (e: IOException) {
+                if (!e.isTimeout()) throw e
+                failure = e
             }
+            models.remove(model)
+            models.add(model)
         }
         throw failure!!
     }
@@ -141,7 +157,7 @@ class GeminiTranslator(
             putJsonObject("generationConfig") {
                 put("responseMimeType", "application/json")
                 put("responseJsonSchema", json.parseToJsonElement(SCHEMA))
-                putJsonObject("thinkingConfig") { put("thinkingLevel", "LOW") }
+                putJsonObject("thinkingConfig") { put("thinkingLevel", "MINIMAL") }
             }
         }.toString()
     }
@@ -233,7 +249,10 @@ class GeminiTranslator(
         private const val TOO_MANY_REQUESTS = 429
         private const val SERVER_ERROR = 500
         private const val BOX_SCALE = 1000
-        private val MODELS = listOf("gemini-3.8-flash", "gemini-3.5-flash-lite")
+        private val MODEL_TIMEOUT = 25.seconds
+
+        /** From better to faster. Gemini 3.8 Flash isn't here because its free tier often takes minutes or fails. */
+        private val MODELS = listOf("gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
 
         private const val SCHEMA = """{
             "type": "object",
@@ -258,3 +277,6 @@ class GeminiTranslator(
 }
 
 class GeminiException(val code: Int, message: String) : Exception(message)
+
+/** The network helpers wrap the error, so it may be one of the causes. */
+fun Throwable.isTimeout(): Boolean = generateSequence(this) { it.cause }.any { it is InterruptedIOException }

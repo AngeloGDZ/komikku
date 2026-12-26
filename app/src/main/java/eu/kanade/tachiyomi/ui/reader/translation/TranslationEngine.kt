@@ -27,6 +27,7 @@ data class TranslationNotice(val engine: TranslationEngine, val text: StringReso
                     TranslationNotice(engine, KMR.strings.reader_translate_quota)
                 code == GeminiTranslator.BLOCKED ->
                     TranslationNotice(engine, KMR.strings.reader_translate_blocked, error.message)
+                error.isTimeout() -> TranslationNotice(engine, KMR.strings.reader_translate_timeout)
                 else -> TranslationNotice(engine, KMR.strings.reader_translate_unavailable, error.message)
             }
         }

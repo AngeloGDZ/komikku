@@ -266,6 +266,7 @@
     <string name="reader_translate_key_rejected">%s rejected the key. Check it in the reader settings.</string>
     <string name="reader_translate_quota">The limit of %s was reached.</string>
     <string name="reader_translate_blocked">%s refused to translate this page.</string>
+    <string name="reader_translate_timeout">%s took too long to answer.</string>
     <string name="reader_translate_unavailable">%s couldn\'t be used.</string>
     <string name="pref_translation_engine">Translator</string>
     <string name="pref_gemini_key">Gemini API key</string>
