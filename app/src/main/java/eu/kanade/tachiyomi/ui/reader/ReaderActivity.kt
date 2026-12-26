@@ -211,6 +211,8 @@ class ReaderActivity : BaseActivity() {
             preferences = readerPreferences,
             mangaLanguage = { viewModel.getSource()?.lang },
             findPages = binding.readerContainer::pageFrames,
+            chapterPages = { viewModel.state.value.viewerChapters?.currChapter?.pages.orEmpty() },
+            cancelReaderTouch = { super.dispatchTouchEvent(it) },
             canCapture = { hasWindowFocus() && !viewModel.state.value.menuVisible },
         )
     }
@@ -387,6 +389,8 @@ class ReaderActivity : BaseActivity() {
                         targetLanguage = remember(translateTo) { translationController.targetLanguage },
                         isSourceAutomatic = translateFrom.isEmpty(),
                         showPanel = !state.menuVisible,
+                        opacity = readerPreferences.translationOpacity.collectAsState().value,
+                        onChangeOpacity = readerPreferences.translationOpacity::set,
                         onSelectSource = {
                             readerPreferences.translateFrom.set(it)
                             translationController.retry()
@@ -829,11 +833,7 @@ class ReaderActivity : BaseActivity() {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (!translationController.onTouch(event)) return super.dispatchTouchEvent(event)
-        val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
-        super.dispatchTouchEvent(cancel)
-        cancel.recycle()
-        return true
+        return translationController.onTouch(event) || super.dispatchTouchEvent(event)
     }
 
     @Composable

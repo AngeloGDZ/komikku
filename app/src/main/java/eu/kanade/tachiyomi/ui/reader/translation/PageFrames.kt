@@ -36,7 +36,7 @@ fun ViewGroup.pageFrames(): List<PageFrame> {
                 y - origin[1] + (image.bottom * scale).roundToInt(),
             )
             if (box.width > 0 && box.height > 0 && box.overlapArea(TextBox(0, 0, width, height)) > 0) {
-                frames += PageFrame(key, box)
+                frames += PageFrame(key, box, view.hasCroppedBorders)
             }
         } else if (view is ViewGroup) {
             view.children.forEach { visit(it, scale) }

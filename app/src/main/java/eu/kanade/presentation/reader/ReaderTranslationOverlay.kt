@@ -51,6 +51,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import eu.kanade.tachiyomi.ui.reader.translation.DrawnLabel
 import eu.kanade.tachiyomi.ui.reader.translation.PageLabel
 import eu.kanade.tachiyomi.ui.reader.translation.PageTranslator
 import eu.kanade.tachiyomi.ui.reader.translation.ReaderTranslationController
@@ -61,6 +62,7 @@ import eu.kanade.tachiyomi.ui.reader.translation.TranslationLayout
 import eu.kanade.tachiyomi.ui.reader.translation.TranslationNotice
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.kmk.KMR
+import tachiyomi.presentation.core.components.material.Slider
 import tachiyomi.presentation.core.i18n.stringResource
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -77,6 +79,8 @@ fun ReaderTranslationOverlay(
     targetLanguage: String,
     isSourceAutomatic: Boolean,
     showPanel: Boolean,
+    opacity: Int,
+    onChangeOpacity: (Int) -> Unit,
     onSelectSource: (String) -> Unit,
     onSelectTarget: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -89,7 +93,7 @@ fun ReaderTranslationOverlay(
     if (state == ReaderTranslationState.Capturing) return
 
     Box(modifier = modifier.fillMaxSize()) {
-        TranslationLabels(controller = controller)
+        TranslationLabels(controller = controller, opacity = opacity / 100f)
         if (!showPanel) return@Box
 
         val needsAttention = state is ReaderTranslationState.Message || state == ReaderTranslationState.ModelsNeeded ||
@@ -115,6 +119,7 @@ fun ReaderTranslationOverlay(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.8f),
             ) {
                 Box(contentAlignment = Alignment.Center) {
+                    val (done, total) = controller.progress
                     if (state == ReaderTranslationState.Idle) {
                         Icon(
                             imageVector = Icons.Outlined.Translate,
@@ -122,7 +127,10 @@ fun ReaderTranslationOverlay(
                             modifier = Modifier.size(20.dp),
                         )
                     } else {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        CircularProgressIndicator(modifier = Modifier.size(38.dp), strokeWidth = 2.dp)
+                        if (total > 0) {
+                            Text(text = "$done/$total", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        }
                     }
                 }
             }
@@ -151,6 +159,31 @@ fun ReaderTranslationOverlay(
                     onDownload = { controller.retry(allowDownload = true) },
                     onRetry = { controller.retry() },
                 )
+                val (done, total) = controller.progress
+                if (total > 0) {
+                    Text(
+                        text = stringResource(KMR.strings.reader_translate_progress, done, total),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = stringResource(KMR.strings.reader_translate_opacity),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Slider(
+                        value = opacity,
+                        onValueChange = onChangeOpacity,
+                        valueRange = MIN_OPACITY..100,
+                        steps = 0,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(text = "$opacity%", style = MaterialTheme.typography.bodySmall)
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     LanguageMenu(
                         selected = sourceLanguage,
@@ -210,6 +243,7 @@ private fun StatusContent(
     when (state) {
         ReaderTranslationState.Working,
         ReaderTranslationState.Translating,
+        ReaderTranslationState.Waiting,
         ReaderTranslationState.Downloading,
         -> Row(
             modifier = textModifier,
@@ -222,6 +256,7 @@ private fun StatusContent(
                     when (state) {
                         ReaderTranslationState.Downloading -> KMR.strings.reader_translate_downloading
                         ReaderTranslationState.Translating -> KMR.strings.reader_translate_translating
+                        ReaderTranslationState.Waiting -> KMR.strings.reader_translate_waiting
                         else -> KMR.strings.reader_translate_working
                     },
                 ),
@@ -343,6 +378,9 @@ private fun LanguageMenu(
 private fun displayName(language: String): String =
     Locale.forLanguageTag(language).displayLanguage.replaceFirstChar { it.titlecase() }
 
+/** Below this the text can't be read over the art. */
+private const val MIN_OPACITY = 20
+
 /** A label with its place for where its page was at [page]. */
 private class PlacedLabel(
     val label: PageLabel,
@@ -353,7 +391,7 @@ private class PlacedLabel(
 )
 
 @Composable
-private fun TranslationLabels(controller: ReaderTranslationController) {
+private fun TranslationLabels(controller: ReaderTranslationController, opacity: Float) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val width = constraints.maxWidth
         val height = constraints.maxHeight
@@ -367,7 +405,7 @@ private fun TranslationLabels(controller: ReaderTranslationController) {
 
         // The places are only chosen when the pages stop, so that the labels don't jump around while they move
         val settled = controller.settledFrames
-        val visible = settled.flatMap { frame -> controller.labelsOf(frame.key).map { frame to it } }
+        val visible = settled.flatMap { frame -> controller.labelsOf(frame).map { frame to it } }
         val placed = remember(visible, width, height, style, density) {
             val screen = TextBox(0, 0, width, height)
             val minimum = with(density) { 130.dp.roundToPx() }
@@ -403,23 +441,32 @@ private fun TranslationLabels(controller: ReaderTranslationController) {
             val stroke = 1.5.dp.toPx()
             val corner = CornerRadius(6.dp.toPx())
             val pages = controller.frames.associate { it.key to it.box }
+            val dragged = controller.dragged
             val drawn = placed.mapNotNull { item ->
                 val page = pages[item.pageKey] ?: return@mapNotNull null
-                val before = item.label.source.on(item.page).center
                 val source = item.label.source.on(page)
-                val moved = source.center - before
-                Triple(item, source, item.box.movedBy(moved))
+                val moved = item.label.movedTo
+                val box = if (moved != null) {
+                    val center = Offset(page.left + moved.first * page.width, page.top + moved.second * page.height)
+                    item.box.movedBy(center - item.box.center)
+                } else {
+                    item.box.movedBy(source.center - item.label.source.on(item.page).center)
+                }
+                val isDragged = dragged?.pageKey == item.pageKey && dragged.label == item.label
+                val shown = if (isDragged) box.movedBy(Offset(dragged.x.toFloat(), dragged.y.toFloat())) else box
+                Triple(item, source, shown)
             }
-            controller.drawnLabels = drawn.map { (item, _, box) -> box to item.label }
+            controller.drawnLabels = drawn.map { (item, _, box) -> DrawnLabel(box, item.pageKey, item.label) }
+            controller.lastDrawnDrag = dragged?.let { it.x to it.y } ?: (0 to 0)
 
             // Every line goes first so that none crosses over a label
             drawn.forEach { (_, source, box) ->
-                drawRoundRect(lineColor, source.topLeft, source.size, corner, Stroke(stroke))
-                drawLine(lineColor, source.center, box.center, stroke, alpha = 0.5f)
+                drawRoundRect(lineColor, source.topLeft, source.size, corner, Stroke(stroke), alpha = opacity)
+                drawLine(lineColor, source.center, box.center, stroke, alpha = opacity * 0.5f)
             }
             drawn.forEach { (item, _, box) ->
-                drawRoundRect(labelColor, box.topLeft, box.size, corner)
-                drawRoundRect(lineColor, box.topLeft, box.size, corner, Stroke(stroke))
+                drawRoundRect(labelColor, box.topLeft, box.size, corner, alpha = opacity)
+                drawRoundRect(lineColor, box.topLeft, box.size, corner, Stroke(stroke), alpha = opacity)
                 drawText(item.text, topLeft = box.topLeft + Offset(padding.toFloat(), padding.toFloat()))
             }
         }

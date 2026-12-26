@@ -250,7 +250,6 @@
     <string name="reader_translate_working">Looking for text…</string>
     <string name="reader_translate_downloading">Downloading languages…</string>
     <string name="reader_translate_models_needed">The languages have to be downloaded once, about 30 MB each. After that it works offline.</string>
-    <string name="reader_translate_no_text">No text to translate was found. Try zooming in.</string>
     <string name="reader_translate_choose_language">Choose the language the page is in.</string>
     <string name="reader_translate_error">The page couldn\'t be translated.</string>
     <string name="reader_translate_error_download">The languages couldn\'t be downloaded. Check your connection.</string>
@@ -266,6 +265,9 @@
     <string name="reader_translate_key_rejected">%s rejected the key. Check it in the reader settings.</string>
     <string name="reader_translate_quota">The limit of %s was reached.</string>
     <string name="reader_translate_blocked">%s refused to translate this page.</string>
+    <string name="reader_translate_opacity">Opacity</string>
+    <string name="reader_translate_progress">Chapter: %1$d of %2$d pages</string>
+    <string name="reader_translate_waiting">Waiting for the limit of Gemini…</string>
     <string name="reader_translate_hide_panel">Hide options</string>
     <string name="reader_translate_stop">Stop translating</string>
     <string name="reader_translate_timeout">%s took too long to answer.</string>

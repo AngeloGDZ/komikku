@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.View
@@ -15,12 +16,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.graphics.createBitmap
 import dev.icerock.moko.resources.StringResource
+import eu.kanade.tachiyomi.ui.reader.model.InsertPage
+import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import exh.log.xLogE
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -32,6 +36,7 @@ import kotlin.coroutines.resume
 import kotlin.math.abs
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 sealed interface ReaderTranslationState {
     data object Idle : ReaderTranslationState
@@ -40,19 +45,39 @@ sealed interface ReaderTranslationState {
     data object Capturing : ReaderTranslationState
     data object Working : ReaderTranslationState
     data object Translating : ReaderTranslationState
+
+    /** There were too many requests in the last minute. */
+    data object Waiting : ReaderTranslationState
     data object Downloading : ReaderTranslationState
     data object ModelsNeeded : ReaderTranslationState
     data class Message(val text: StringResource, val detail: String? = null) : ReaderTranslationState
 }
 
+/** A label as it's drawn, with the page it belongs to. */
+data class DrawnLabel(val box: TextBox, val pageKey: Any, val label: PageLabel)
+
+/** A label that is being moved, by [x] and [y] pixels. */
+data class DraggedLabel(val pageKey: Any, val label: PageLabel, val x: Int, val y: Int)
+
+/** For what is only known from the screen, because the reader shows the page in another way than its image. */
+private data class ScreenKey(val pageKey: Any)
+
+/** A part of a page, or the screen, with the text found in it. The [page] is where the page is in the [bitmap]. */
+private class PagePart(val pageKey: Any, val bitmap: Bitmap, val page: TextBox, val texts: List<PageText>) {
+    val area = TextBox(0, 0, bitmap.width, bitmap.height)
+}
+
 /**
- * Translates what the reader shows, and goes on with the next pages until it's dismissed. The text is read from a
- * capture of the screen and kept in coordinates of its page, so each page is only translated once and its labels follow
- * it when it's scrolled or zoomed. Must be used from the main thread.
+ * Translates the whole chapter, starting with the page that is shown, and goes on with the next chapters until it's
+ * dismissed. The labels are kept in coordinates of their page, so they follow it when it's scrolled or zoomed. Pages that
+ * the reader joins, splits or rotates are read from a capture of the screen instead of their image. Must be used from
+ * the main thread.
  *
  * @param view the one with the pages, which the overlay covers exactly
  * @param findPages where the pages are now in the [view]
+ * @param chapterPages all of the pages of the chapter that is being read
  * @param canCapture false while something else covers the pages
+ * @param cancelReaderTouch passes the event to the reader, to end a touch that is now for a label
  */
 class ReaderTranslationController(
     private val scope: CoroutineScope,
@@ -61,7 +86,9 @@ class ReaderTranslationController(
     private val preferences: ReaderPreferences,
     private val mangaLanguage: () -> String?,
     private val findPages: () -> List<PageFrame>,
+    private val chapterPages: () -> List<ReaderPage>,
     private val canCapture: () -> Boolean,
+    private val cancelReaderTouch: (MotionEvent) -> Unit,
 ) {
     private val translator by lazy { PageTranslator() }
     private val deepL by lazy { DeepLTranslator() }
@@ -72,8 +99,8 @@ class ReaderTranslationController(
     private var movedWhileWorking = false
     private var downloadAllowed = false
 
-    /** Whether the user is waiting for this one, instead of just reading on. */
-    private var isRequested = false
+    /** Whether the chosen engine can't work until something is changed, so that it isn't tried for each page. */
+    private var isEngineOff = false
 
     /** The languages and engine that [pages] were translated with. */
     private var setup: Any? = null
@@ -90,6 +117,14 @@ class ReaderTranslationController(
 
     private val pages = mutableStateMapOf<Any, PageTranslation>()
 
+    /** The shape of the images that have been opened, or null if that failed. */
+    private val aspects = mutableStateMapOf<Any, Float?>()
+    private val finished = mutableSetOf<Any>()
+
+    /** How many pages of the chapter are done, and how many it has. */
+    var progress by mutableStateOf(0 to 0)
+        private set
+
     /** Why the chosen engine isn't being used. */
     var notice by mutableStateOf<TranslationNotice?>(null)
         private set
@@ -99,9 +134,12 @@ class ReaderTranslationController(
         private set
 
     /** What the overlay has drawn, to know what is touched. */
-    var drawnLabels: List<Pair<TextBox, PageLabel>> = emptyList()
+    var drawnLabels: List<DrawnLabel> = emptyList()
     var panel: TextBox? = null
+    var dragged by mutableStateOf<DraggedLabel?>(null)
+        private set
     private var touchDown: MotionEvent? = null
+    private var holdJob: Job? = null
 
     /** Language the manga is in, or null when the source doesn't tell and the user hasn't chosen one. */
     val sourceLanguage: String?
@@ -113,17 +151,28 @@ class ReaderTranslationController(
             .let { PageTranslator.normalize(it, PageTranslator.targetLanguages) }
             ?: "en"
 
-    fun labelsOf(key: Any): List<PageLabel> = pages[key]?.labels.orEmpty()
+    fun labelsOf(frame: PageFrame): List<PageLabel> = pages[keyOf(frame)]?.labels.orEmpty()
+
+    /** Whether the page isn't shown as its image is, so that only the screen tells what is in it. */
+    private fun isOnlyOnScreen(frame: PageFrame): Boolean {
+        val key = frame.key as? PageKey ?: return true
+        if (key.isInserted || key.joinedIndex != null) return true
+        if (key !in aspects) return false
+        val aspect = aspects[key] ?: return true
+        return abs(aspect * frame.box.height / frame.box.width - 1) > MAX_ASPECT_DIFFERENCE
+    }
+
+    private fun keyOf(frame: PageFrame): Any = if (isOnlyOnScreen(frame)) ScreenKey(frame.key) else frame.key
 
     fun start() {
         val current = Triple(sourceLanguage, targetLanguage, preferences.translationEngine.get())
-        if (setup != current) pages.clear()
+        if (setup != current) forget { true }
         setup = current
         // The chosen engine may work now
-        pages.filterValues { it.provisional }.keys.forEach(pages::remove)
+        forget { pages[it]?.provisional == true || (it in aspects && aspects[it] == null) }
 
         notice = null
-        isRequested = true
+        isEngineOff = false
         state = ReaderTranslationState.Idle
         frames = findPages()
         settledFrames = frames
@@ -136,13 +185,25 @@ class ReaderTranslationController(
         if (state == null) return
         workJob?.cancel()
         if (allowDownload) downloadAllowed = true
-        frames.forEach { pages.remove(it.key) }
+        val visible = frames.map(::keyOf)
+        forget { it in visible }
         start()
+    }
+
+    private fun forget(condition: (Any) -> Boolean) {
+        val keys = (pages.keys + aspects.keys + finished).filter(condition)
+        keys.forEach {
+            pages.remove(it)
+            aspects.remove(it)
+            finished.remove(it)
+        }
     }
 
     fun dismiss() {
         settleJob?.cancel()
         workJob?.cancel()
+        endTouch()
+        dragged = null
         selected = null
         notice = null
         state = null
@@ -171,41 +232,108 @@ class ReaderTranslationController(
         if (state != null) settle()
     }
 
-    /** Takes the taps on labels and leaves everything else to the reader. Returns whether the tap was taken. */
+    /**
+     * Takes the taps on labels and moves the ones that are held, and leaves everything else to the reader. Returns
+     * whether the event was taken.
+     */
     fun onTouch(event: MotionEvent): Boolean {
         if (state == null) return false
+        val dragging = dragged
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                touchDown?.recycle()
+                endTouch()
                 touchDown = MotionEvent.obtain(event)
+                val label = labelAt(event)
+                if (label != null) {
+                    holdJob = scope.launch {
+                        delay(HOLD_TIME)
+                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        touchDown?.let(::takeFromReader)
+                        dragged = DraggedLabel(label.pageKey, label.label, 0, 0)
+                    }
+                }
             }
-            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
-                touchDown?.recycle()
-                touchDown = null
+            MotionEvent.ACTION_MOVE -> {
+                val down = touchDown ?: return dragging != null
+                if (dragging != null) {
+                    dragged = dragging.copy(x = (event.x - down.x).toInt(), y = (event.y - down.y).toInt())
+                    return true
+                }
+                if (!isStill(down, event)) holdJob?.cancel()
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                if (dragging != null) return true
+                endTouch()
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                endTouch()
+                dragged = null
+                return dragging != null
             }
             MotionEvent.ACTION_UP -> {
-                val down = touchDown ?: return false
-                touchDown = null
-                val slop = ViewConfiguration.get(view.context).scaledTouchSlop
-                val isTap = event.eventTime - down.eventTime < ViewConfiguration.getLongPressTimeout() &&
-                    abs(event.x - down.x) < slop && abs(event.y - down.y) < slop
-                down.recycle()
-                if (!isTap) return false
+                val down = touchDown
+                val isTap = down != null && isStill(down, event) &&
+                    event.eventTime - down.eventTime < ViewConfiguration.getLongPressTimeout()
+                endTouch()
+                if (dragging != null) {
+                    drop(dragging)
+                    return true
+                }
+                if (!isTap || !canCapture() || isOnPanel(event)) return false
 
-                val (left, top) = IntArray(2).also(view::getLocationInWindow)
-                val x = event.x.toInt() - left
-                val y = event.y.toInt() - top
-                fun TextBox.isTouched() = x in this.left..right && y in this.top..bottom
-                if (!canCapture() || panel?.isTouched() == true) return false
-
-                val label = drawnLabels.lastOrNull { it.first.isTouched() }?.second
-                val taken = label != null || selected != null
+                val label = labelAt(event)?.label
+                if (label == null && selected == null) return false
+                takeFromReader(event)
                 selected = label
-                return taken
+                return true
             }
         }
-        return false
+        return dragging != null
     }
+
+    private fun endTouch() {
+        holdJob?.cancel()
+        holdJob = null
+        touchDown?.recycle()
+        touchDown = null
+    }
+
+    private fun takeFromReader(event: MotionEvent) {
+        val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+        cancelReaderTouch(cancel)
+        cancel.recycle()
+    }
+
+    private fun isStill(down: MotionEvent, event: MotionEvent): Boolean {
+        val slop = ViewConfiguration.get(view.context).scaledTouchSlop
+        return abs(event.x - down.x) < slop && abs(event.y - down.y) < slop
+    }
+
+    private fun TextBox.isTouched(event: MotionEvent): Boolean {
+        val (x, y) = IntArray(2).also(view::getLocationInWindow)
+        return event.x.toInt() - x in left..right && event.y.toInt() - y in top..bottom
+    }
+
+    private fun isOnPanel(event: MotionEvent) = panel?.isTouched(event) == true
+
+    private fun labelAt(event: MotionEvent): DrawnLabel? =
+        if (canCapture() && !isOnPanel(event)) drawnLabels.lastOrNull { it.box.isTouched(event) } else null
+
+    private fun drop(moved: DraggedLabel) {
+        val box = drawnLabels.firstOrNull { it.pageKey == moved.pageKey && it.label == moved.label }?.box
+        val page = frames.firstOrNull { it.key == moved.pageKey }
+        dragged = null
+        if (box == null || page == null) return
+        // The box was drawn before the last move, or not at all since then
+        val x = (box.left + box.right) / 2f + moved.x - lastDrawnDrag.first
+        val y = (box.top + box.bottom) / 2f + moved.y - lastDrawnDrag.second
+        val center = (x - page.box.left) / page.box.width to (y - page.box.top) / page.box.height
+        val key = keyOf(page)
+        pages[key]?.let { pages[key] = it.withMoved(moved.label, center) }
+    }
+
+    /** How far the dragged label was when [drawnLabels] was set. */
+    var lastDrawnDrag: Pair<Int, Int> = 0 to 0
 
     private fun settle(wait: Duration = PLACE_DELAY) {
         settleJob?.cancel()
@@ -213,25 +341,20 @@ class ReaderTranslationController(
             delay(wait)
             settledFrames = frames
             delay(TRANSLATE_DELAY)
-            if (workJob?.isActive == true) {
-                movedWhileWorking = true
-            } else {
-                translateMissing()
-            }
+            // Otherwise it will see the new pages when it ends the current ones
+            if (workJob?.isActive != true) work()
         }
     }
 
     private fun screen() = TextBox(0, 0, view.width, view.height)
 
-    private fun missingPages(frames: List<PageFrame>) =
-        frames.filter { (pages[it.key] ?: PageTranslation()).isMissing(it.box, screen()) }
-
-    private fun translateMissing() {
-        if (state == null || !canCapture() || missingPages(frames).isEmpty()) return
+    private fun work() {
         movedWhileWorking = false
         workJob = scope.launch {
             try {
-                process()
+                while (state != null && translateNext()) {
+                    // Goes on
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -245,19 +368,98 @@ class ReaderTranslationController(
                     detail = "${e.javaClass.simpleName}: ${e.message}",
                 )
             }
-            isRequested = false
             if (movedWhileWorking) settle()
         }
     }
 
-    private suspend fun process() {
+    /** Translates the next pages and returns whether there may be more to do. */
+    private suspend fun translateNext(): Boolean {
         val source = sourceLanguage
         val target = targetLanguage
         if (source == null || source == target) {
             state = ReaderTranslationState.Message(KMR.strings.reader_translate_choose_language)
-            return
+            return false
         }
 
+        if (canCapture() && missingOnScreen(frames).isNotEmpty()) return translateScreen(source, target)
+
+        val chapter = chapterPages().filter { it !is InsertPage }
+        val keys = chapter.map { PageKey.of(it) }
+        progress = keys.count { it in finished } to keys.size
+        val shown = frames.mapNotNull { it.key as? PageKey }.filter { it in keys }
+        val current = shown.firstOrNull { it.copy(isInserted = false, joinedIndex = null) !in finished } ?: shown.firstOrNull()
+        val usesGemini = preferences.translationEngine.get() == TranslationEngine.GEMINI && !isEngineOff
+        val next = ChapterOrder.next(
+            count = keys.size,
+            current = chapter.indexOfFirst { it.index == current?.index }.coerceAtLeast(0),
+            group = if (usesGemini) PAGES_AT_ONCE else 1,
+            isDone = { keys[it] in finished },
+        )
+        if (next.isEmpty()) {
+            if (state !is ReaderTranslationState.Message) state = ReaderTranslationState.Idle
+            return false
+        }
+        return translatePages(next.map { chapter[it] }, source, target)
+    }
+
+    private suspend fun translatePages(chapter: List<ReaderPage>, source: String, target: String): Boolean {
+        state = ReaderTranslationState.Working
+        val cropBorders = frames.firstOrNull()?.hasCroppedBorders == true
+        // Not all of a long strip fits in memory
+        val parts = mutableListOf<PagePart>()
+        suspend fun translateParts(): Boolean {
+            if (parts.isEmpty()) return true
+            val regions = translate(parts, source, target) ?: return false
+            parts.forEachIndexed { index, part -> add(part.pageKey, regions[index], part.page, part.area) }
+            parts.clear()
+            return true
+        }
+
+        chapter.forEach { page ->
+            val key = PageKey.of(page)
+            try {
+                PageImage.load(page, cropBorders).use { image ->
+                    aspects[key] = image.aspect
+                    ChapterOrder.parts(image.width, image.height).forEach { part ->
+                        val (bitmap, place) = image.read(part)
+                        state = ReaderTranslationState.Working
+                        parts += PagePart(key, bitmap, place, read(bitmap, source))
+                        if (parts.size == PARTS_AT_ONCE && !translateParts()) return false
+                    }
+                }
+            } catch (e: TimeoutCancellationException) {
+                xLogE("Page ${page.index} took too long", e)
+                aspects[key] = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The others can go on, and this one is read from the screen if it's shown
+                xLogE("Failed to open page ${page.index}", e)
+                aspects[key] = null
+            }
+        }
+
+        if (!translateParts()) return false
+        chapter.forEach { page ->
+            val key = PageKey.of(page)
+            pages[key]?.let { pages[key] = it.completed() }
+            finished += key
+        }
+        return true
+    }
+
+    private fun add(key: Any, regions: List<TranslatedRegion>, page: TextBox, area: TextBox) {
+        pages[key] = (pages[key] ?: PageTranslation()).plus(regions, page, area, provisional = notice != null)
+    }
+
+    private suspend fun read(bitmap: Bitmap, source: String) =
+        TranslationLayout.textsOf(translator.recognize(bitmap, source), source)
+
+    private fun missingOnScreen(frames: List<PageFrame>) = frames.filter { frame ->
+        isOnlyOnScreen(frame) && (pages[ScreenKey(frame.key)] ?: PageTranslation()).isMissing(frame.box, screen())
+    }
+
+    private suspend fun translateScreen(source: String, target: String): Boolean {
         state = ReaderTranslationState.Capturing
         // Until the labels of other pages are gone from the screen
         delay(OVERLAY_DELAY)
@@ -266,49 +468,38 @@ class ReaderTranslationController(
         val bitmap = capture()
         if (bitmap == null) {
             state = ReaderTranslationState.Message(KMR.strings.reader_translate_error_capture)
-            return
+            return false
         }
         if (findPages() != shown) {
             // It moved meanwhile, so the capture can't be matched with the pages
             state = ReaderTranslationState.Idle
             movedWhileWorking = true
-            return
+            return false
         }
 
         state = ReaderTranslationState.Working
-        val texts = TranslationLayout.textsOf(translator.recognize(bitmap, source), source)
-        val regions = translate(bitmap, texts, source, target) ?: return
-
-        missingPages(shown).forEach { frame ->
-            pages[frame.key] = (pages[frame.key] ?: PageTranslation())
-                .plus(regions, frame.box, screen, provisional = notice != null)
-        }
-        state = if (regions.isEmpty() && isRequested) {
-            ReaderTranslationState.Message(KMR.strings.reader_translate_no_text)
-        } else {
-            ReaderTranslationState.Idle
-        }
+        val part = PagePart(Unit, bitmap, screen, read(bitmap, source))
+        val regions = translate(listOf(part), source, target)?.single() ?: return false
+        missingOnScreen(shown).forEach { add(ScreenKey(it.key), regions, it.box, screen) }
+        return true
     }
 
     /** Translates with the chosen engine or else on the device. Returns null if that needs a download first. */
-    private suspend fun translate(
-        bitmap: Bitmap,
-        texts: List<PageText>,
-        source: String,
-        target: String,
-    ): List<TranslatedRegion>? {
+    private suspend fun translate(parts: List<PagePart>, source: String, target: String): List<List<TranslatedRegion>>? {
         val chosen = preferences.translationEngine.get()
+        val hasTexts = parts.any { it.texts.isNotEmpty() }
         // Gemini looks at the page itself, so it may still find something
-        if (texts.isEmpty() && chosen != TranslationEngine.GEMINI) return emptyList()
+        if (!hasTexts && chosen != TranslationEngine.GEMINI) return parts.map { emptyList() }
 
-        if (chosen != TranslationEngine.DEVICE) {
+        if (chosen != TranslationEngine.DEVICE && !isEngineOff) {
             val key = (if (chosen == TranslationEngine.GEMINI) preferences.geminiKey else preferences.deepLKey).get().trim()
             if (key.isEmpty()) {
                 notice = TranslationNotice.missingKey(chosen)
+                isEngineOff = true
             } else {
                 state = ReaderTranslationState.Translating
                 try {
-                    return translateOnline(chosen, bitmap, texts, source, target, key).also {
+                    return translateOnline(chosen, parts, source, target, key).also {
                         notice = null
                         engine = chosen
                     }
@@ -316,11 +507,13 @@ class ReaderTranslationController(
                     throw e
                 } catch (e: Exception) {
                     xLogE("$chosen failed, translating on the device", e)
-                    notice = TranslationNotice.of(chosen, e)
+                    val failure = TranslationNotice.of(chosen, e)
+                    notice = failure
+                    isEngineOff = failure.isLasting
                 }
             }
         }
-        if (texts.isEmpty()) return emptyList()
+        if (!hasTexts) return parts.map { emptyList() }
 
         if (!translator.areModelsDownloaded(source, target)) {
             if (!downloadAllowed) {
@@ -329,28 +522,43 @@ class ReaderTranslationController(
             }
             state = ReaderTranslationState.Downloading
         }
-        val translations = translator.translate(texts.map { it.text }, source, target)
         engine = TranslationEngine.DEVICE
-        return TranslationLayout.labelsOf(texts, translations)
+        return parts.map { part ->
+            TranslationLayout.labelsOf(part.texts, translator.translate(part.texts.map { it.text }, source, target))
+        }
     }
 
     private suspend fun translateOnline(
         engine: TranslationEngine,
-        bitmap: Bitmap,
-        texts: List<PageText>,
+        parts: List<PagePart>,
         source: String,
         target: String,
         key: String,
-    ): List<TranslatedRegion> {
+    ): List<List<TranslatedRegion>> {
         if (engine == TranslationEngine.DEEPL) {
-            return TranslationLayout.labelsOf(texts, deepL.translate(texts.map { it.text }, source, target, key))
+            return parts.map { part ->
+                TranslationLayout.labelsOf(part.texts, deepL.translate(part.texts.map { it.text }, source, target, key))
+            }
         }
-        val image = withContext(Dispatchers.Default) {
-            ByteArrayOutputStream()
-                .also { bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it) }
-                .toByteArray()
+        val images = withContext(Dispatchers.Default) {
+            parts.map { part ->
+                val jpeg = ByteArrayOutputStream()
+                    .also { part.bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it) }
+                    .toByteArray()
+                GeminiImage(jpeg, part.bitmap.width, part.bitmap.height, part.texts)
+            }
         }
-        return gemini.translate(image, bitmap.width, bitmap.height, texts, source, target, key)
+        repeat(MAX_WAITS) {
+            try {
+                return gemini.translate(images, source, target, key)
+            } catch (e: GeminiException) {
+                val wait = e.retryAfter?.takeIf { it <= MAX_WAIT } ?: throw e
+                state = ReaderTranslationState.Waiting
+                delay(wait + 1.seconds)
+                state = ReaderTranslationState.Translating
+            }
+        }
+        return gemini.translate(images, source, target, key)
     }
 
     private suspend fun capture(): Bitmap? {
@@ -376,5 +584,13 @@ class ReaderTranslationController(
         private val TRANSLATE_DELAY = 300.milliseconds
         private val OVERLAY_DELAY = 100.milliseconds
         private const val JPEG_QUALITY = 80
+
+        /** Shorter than the one of the reader, which would open the menu of the page. */
+        private val HOLD_TIME = 300.milliseconds
+        private const val PAGES_AT_ONCE = 3
+        private const val PARTS_AT_ONCE = 4
+        private const val MAX_WAITS = 3
+        private val MAX_WAIT = 70.seconds
+        private const val MAX_ASPECT_DIFFERENCE = 0.02f
     }
 }

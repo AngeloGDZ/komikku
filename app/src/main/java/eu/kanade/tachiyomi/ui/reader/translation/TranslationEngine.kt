@@ -13,6 +13,10 @@ enum class TranslationEngine(val titleRes: StringResource) {
 /** Why the [engine] that the user chose wasn't used. The [text] takes the name of the engine. */
 data class TranslationNotice(val engine: TranslationEngine, val text: StringResource, val detail: String? = null) {
 
+    /** Whether it will fail again for the next pages. */
+    val isLasting: Boolean
+        get() = text == KMR.strings.reader_translate_key_rejected || text == KMR.strings.reader_translate_quota
+
     companion object {
         fun missingKey(engine: TranslationEngine) = TranslationNotice(engine, KMR.strings.reader_translate_key_missing)
 
