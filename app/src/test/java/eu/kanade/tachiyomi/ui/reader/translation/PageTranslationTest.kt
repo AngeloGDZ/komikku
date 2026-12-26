@@ -53,6 +53,16 @@ class PageTranslationTest {
     }
 
     @Test
+    fun `the middle of a strip isn't translated twice at the same place`() {
+        val strip = TextBox(0, -2000, 1000, 6000)
+        val cut = region("see you", 100, 1890, 300, 1930)
+        val done = PageTranslation().plus(listOf(cut), strip, screen, false)
+        assertTrue(done.labels.isEmpty())
+        assertFalse(done.isMissing(strip, screen))
+        assertTrue(done.isMissing(TextBox(0, -2300, 1000, 5700), screen))
+    }
+
+    @Test
     fun `known bubbles and those of other pages are left out`() {
         val first = PageTranslation().plus(listOf(region("a", 100, 400, 300, 500)), page, screen, false)
         val again = first.plus(
