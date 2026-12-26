@@ -219,9 +219,9 @@ class ReaderFollowTest {
         shot("moved")
 
         val before = onMain { controller.frames.single().box }
-        touch(540f, 1150f)
+        touch(540f, 1750f)
         Thread.sleep(90)
-        touch(540f, 1150f)
+        touch(540f, 1750f)
         Thread.sleep(1500)
         val after = onMain { controller.frames.single().box }
         Log.i(TAG, "FOLLOW zoom $before -> $after")
