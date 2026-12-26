@@ -102,6 +102,7 @@ import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsScreenModel
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
 import eu.kanade.tachiyomi.ui.reader.translation.ReaderTranslationController
 import eu.kanade.tachiyomi.ui.reader.translation.ReaderTranslationState
+import eu.kanade.tachiyomi.ui.reader.translation.TranslationStore
 import eu.kanade.tachiyomi.ui.reader.translation.pageFrames
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
 import eu.kanade.tachiyomi.ui.reader.viewer.pager.PagerConfig
@@ -140,6 +141,7 @@ import tachiyomi.core.common.util.lang.launchNonCancellable
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.UrlUtils
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.domain.chapter.interactor.GetChapter
 import tachiyomi.domain.manga.model.MangaCover
 import tachiyomi.domain.manga.model.asMangaCover
 import tachiyomi.domain.source.service.SourceManager
@@ -213,6 +215,7 @@ class ReaderActivity : BaseActivity() {
             findPages = binding.readerContainer::pageFrames,
             chapterPages = { viewModel.state.value.viewerChapters?.currChapter?.pages.orEmpty() },
             cancelReaderTouch = { super.dispatchTouchEvent(it) },
+            store = Injekt.get(),
             canCapture = { hasWindowFocus() && !viewModel.state.value.menuVisible },
         )
     }
@@ -391,6 +394,8 @@ class ReaderActivity : BaseActivity() {
                         showPanel = !state.menuVisible,
                         opacity = readerPreferences.translationOpacity.collectAsState().value,
                         onChangeOpacity = readerPreferences.translationOpacity::set,
+                        isBlack = readerPreferences.translationBlackBackground.collectAsState().value,
+                        onChangeBlack = readerPreferences.translationBlackBackground::set,
                         onSelectSource = {
                             readerPreferences.translateFrom.set(it)
                             translationController.retry()
@@ -821,6 +826,22 @@ class ReaderActivity : BaseActivity() {
     }
 
     // KMK -->
+    private var hasOpenedChapter = false
+
+    /** Only when the reader is opened, to not turn it on again after the user turned it off. */
+    private fun translateEnglish() {
+        if (hasOpenedChapter) return
+        hasOpenedChapter = true
+        val getChapter = Injekt.get<GetChapter>()
+        Injekt.get<TranslationStore>().clean { id -> getChapter.await(id)?.read == false }
+        if (readerPreferences.translateEnglish.get() &&
+            translationController.sourceLanguage == "en" &&
+            translationController.targetLanguage != "en"
+        ) {
+            translationController.start(isAutomatic = true)
+        }
+    }
+
     private fun translatePage() {
         if (translationController.state != null) {
             translationController.dismiss()
@@ -1165,6 +1186,9 @@ class ReaderActivity : BaseActivity() {
         // SY <--
 
         viewModel.state.value.viewer?.setChapters(viewerChapters)
+        // KMK -->
+        translateEnglish()
+        // KMK <--
 
         lifecycleScope.launchIO {
             viewModel.getChapterUrl()?.let { url ->

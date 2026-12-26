@@ -1,10 +1,12 @@
 package eu.kanade.tachiyomi.ui.reader.translation
 
+import kotlinx.serialization.Serializable
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** Rectangle in fractions of a page, so it's valid wherever the page is moved and at any zoom. */
+@Serializable
 data class PageBox(val left: Float, val top: Float, val right: Float, val bottom: Float) {
 
     fun contains(x: Float, y: Float) = x in left..right && y in top..bottom
@@ -30,6 +32,7 @@ data class PageBox(val left: Float, val top: Float, val right: Float, val bottom
 data class PageFrame(val key: Any, val box: TextBox, val hasCroppedBorders: Boolean = false)
 
 /** @param movedTo the center that the user gave to it, in fractions of the page as well */
+@Serializable
 data class PageLabel(
     val original: String,
     val translated: String,
@@ -43,6 +46,7 @@ data class PageLabel(
  * @param covered the parts that have been looked at, since only what is on the screen can be translated
  * @param provisional whether another engine than the chosen one had to do it
  */
+@Serializable
 data class PageTranslation(
     val labels: List<PageLabel> = emptyList(),
     val covered: List<PageBox> = emptyList(),

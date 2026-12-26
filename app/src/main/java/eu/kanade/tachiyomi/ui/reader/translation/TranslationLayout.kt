@@ -146,37 +146,4 @@ object TranslationLayout {
         }
         return if (language == "en") result.replace(Regex("\\bi\\b"), "I") else result.toString()
     }
-
-    /**
-     * Places a label of each of the [sizes] (width to height) next to its source: beside it if there is room,
-     * otherwise below or above. When nothing is free, takes the position that covers the least.
-     */
-    fun place(
-        sources: List<TextBox>,
-        sizes: List<Pair<Int, Int>>,
-        width: Int,
-        height: Int,
-        gap: Int,
-    ): List<TextBox> {
-        val placed = mutableListOf<TextBox>()
-        sources.forEachIndexed { index, source ->
-            val (w, h) = sizes[index]
-            val centerX = (source.left + source.right - w) / 2
-            val centerY = (source.top + source.bottom - h) / 2
-            placed += listOf(
-                source.right + gap to centerY,
-                source.left - gap - w to centerY,
-                centerX to source.bottom + gap,
-                centerX to source.top - gap - h,
-            )
-                .map { (x, y) ->
-                    val left = x.coerceIn(0, max(0, width - w))
-                    val top = y.coerceIn(0, max(0, height - h))
-                    TextBox(left, top, left + w, top + h)
-                }
-                // minBy keeps the first of equals, so the order above is the order of preference
-                .minBy { label -> (sources + placed).sumOf { it.overlapArea(label) } }
-        }
-        return placed
-    }
 }

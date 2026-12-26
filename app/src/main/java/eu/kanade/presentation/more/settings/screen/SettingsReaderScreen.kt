@@ -636,6 +636,11 @@ object SettingsReaderScreen : SearchableSettings {
                         .toImmutableMap(),
                     title = stringResource(KMR.strings.pref_translation_engine),
                 ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = readerPreferences.translateEnglish,
+                    title = stringResource(KMR.strings.pref_translate_english),
+                    subtitle = stringResource(KMR.strings.pref_translate_english_summary),
+                ),
                 Preference.PreferenceItem.EditTextPreference(
                     preference = readerPreferences.geminiKey,
                     title = stringResource(KMR.strings.pref_gemini_key),
