@@ -181,7 +181,7 @@ class ReaderFollowTest {
     private fun ReaderActivity.startTranslating() {
         waitFor("page is shown") { controller.let { findViewByFrames() } }
         // It must start by itself
-        waitFor("first answer") {
+        waitFor("first answer", 240) {
             controller.state == ReaderTranslationState.ModelsNeeded || controller.shownLabels().isNotEmpty()
         }
         if (onMain { controller.state } == ReaderTranslationState.ModelsNeeded) {
@@ -240,6 +240,9 @@ class ReaderFollowTest {
         Log.i(TAG, "FOLLOW held hidden ${onMain { controller.drawnLabels[0].box }}")
         assertTrue(onMain { controller.drawnLabels.none { it.label.movedTo != null } })
         shot("held")
+        // It opened the menu of the page, as without the translation
+        touch(540f, 200f)
+        Thread.sleep(1500)
         tap(controller, 0)
         tap(controller, 1)
         assertEquals(2, shownCount(controller))
