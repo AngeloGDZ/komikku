@@ -105,7 +105,7 @@ android {
             initWith(release)
 
             applicationIdSuffix = ".personal"
-            versionNameSuffix = "-personal.12"
+            versionNameSuffix = "-personal.13"
             // Shrinking removes code that ML Kit only reaches by reflection, which breaks the page translation
             isMinifyEnabled = false
             isShrinkResources = false

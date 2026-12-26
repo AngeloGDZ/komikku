@@ -13,40 +13,7 @@ import kotlinx.coroutines.withTimeout
 import tachiyomi.decoder.ImageDecoder
 import java.io.Closeable
 import java.io.IOException
-import kotlin.math.ceil
 import kotlin.time.Duration.Companion.seconds
-
-/** What is left to do of a chapter and in which order. */
-object ChapterOrder {
-    /**
-     * The next pages to translate: first the [current] one alone, to show it soon, then up to [group] at once until the
-     * end, and then those before it.
-     */
-    fun next(count: Int, current: Int, group: Int, isDone: (Int) -> Boolean): List<Int> {
-        if (count <= 0) return emptyList()
-        val start = current.coerceIn(0, count - 1)
-        if (!isDone(start)) return listOf(start)
-        val after = (start + 1 until count).filterNot(isDone).take(group)
-        return after.ifEmpty { (0 until start).filterNot(isDone).take(group) }
-    }
-
-    /** Cuts long strips in overlapping parts that can be read well, from top to bottom. */
-    fun parts(width: Int, height: Int): List<TextBox> {
-        if (width <= 0 || height <= 0) return emptyList()
-        if (height <= width * MAX_RATIO) return listOf(TextBox(0, 0, width, height))
-        val part = width * PART_RATIO
-        val step = part * (1 - OVERLAP)
-        val count = ceil((height - part) / step).toInt() + 1
-        return List(count) { index ->
-            val top = if (index == count - 1) height - part.toInt() else (index * step).toInt()
-            TextBox(0, top, width, top + part.toInt())
-        }
-    }
-
-    private const val MAX_RATIO = 2f
-    private const val PART_RATIO = 1.6f
-    private const val OVERLAP = 0.3f
-}
 
 /** The image of a page exactly as the reader shows it, unless that one splits, rotates or joins pages. */
 class PageImage(private val decoder: ImageDecoder) : Closeable {

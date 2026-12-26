@@ -394,8 +394,8 @@ class ReaderActivity : BaseActivity() {
                         showPanel = !state.menuVisible,
                         opacity = readerPreferences.translationOpacity.collectAsState().value,
                         onChangeOpacity = readerPreferences.translationOpacity::set,
-                        isBlack = readerPreferences.translationBlackBackground.collectAsState().value,
-                        onChangeBlack = readerPreferences.translationBlackBackground::set,
+                        background = readerPreferences.translationBackground.collectAsState().value,
+                        onChangeBackground = readerPreferences.translationBackground::set,
                         onSelectSource = {
                             readerPreferences.translateFrom.set(it)
                             translationController.retry()

@@ -73,4 +73,12 @@ class PageTranslationTest {
         )
         assertEquals(listOf("a"), again.labels.map { it.original })
     }
+
+    @Test
+    fun `labels keep the space of their bubble`() {
+        val space = BubbleSpace(-1, 30, 400, 550, listOf(100, 110), listOf(300, 290))
+        val found = region("a", 120, 450, 280, 500).copy(space = space)
+        val label = PageTranslation().plus(listOf(found), page, screen, false).labels.single()
+        assertEquals(space, label.space?.on(page))
+    }
 }

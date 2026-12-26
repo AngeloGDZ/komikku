@@ -277,6 +277,8 @@
     <string name="pref_translation_key_missing">Not set</string>
     <string name="pref_translation_key_saved">Saved on this device</string>
     <string name="pref_translation_info">Gemini gets an image of the page, DeepL only its text. If they fail, the page is translated on the device.</string>
+    <string name="reader_translate_page_background">Background of the page</string>
+    <string name="reader_translate_timing">Average per page: %1$s s to read, %2$s s to translate</string>
     <string name="reader_translate_white">White background</string>
     <string name="reader_translate_black">Black background</string>
     <string name="pref_translate_english">Translate English automatically</string>

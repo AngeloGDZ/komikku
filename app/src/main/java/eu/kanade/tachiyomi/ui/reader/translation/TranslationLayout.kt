@@ -34,10 +34,15 @@ data class TextRegion(val lines: List<TextLine>, val vertical: Boolean) {
     val thickness: Int = lines.map { if (vertical) it.box.width else it.box.height }.sorted()[lines.size / 2]
 }
 
-/** Text of a region, ready for a translator. */
-data class PageText(val text: String, val source: TextBox)
+/** Text of a region, ready for a translator. The [lineHeight] is 0 when it isn't known. */
+data class PageText(val text: String, val source: TextBox, val lineHeight: Int = 0)
 
-data class TranslatedRegion(val original: String, val translated: String, val source: TextBox)
+data class TranslatedRegion(
+    val original: String,
+    val translated: String,
+    val source: TextBox,
+    val space: BubbleSpace? = null,
+)
 
 object TranslationLayout {
 
@@ -91,7 +96,7 @@ object TranslationLayout {
 
     fun textsOf(regions: List<TextRegion>, language: String): List<PageText> =
         regions.sortedBy { it.box.top }
-            .mapNotNull { region -> textOf(region, language)?.let { PageText(it, region.box) } }
+            .mapNotNull { region -> textOf(region, language)?.let { PageText(it, region.box, region.thickness) } }
 
     /** Names and sound effects come back unchanged, a label would only cover the art. */
     fun labelsOf(texts: List<PageText>, translations: List<String>): List<TranslatedRegion> =

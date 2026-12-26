@@ -4,6 +4,7 @@ import android.os.Build
 import androidx.compose.ui.graphics.BlendMode
 import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
 import dev.icerock.moko.resources.StringResource
+import eu.kanade.tachiyomi.ui.reader.translation.TranslationBackground
 import eu.kanade.tachiyomi.ui.reader.translation.TranslationEngine
 import eu.kanade.tachiyomi.ui.reader.viewer.pager.PagerConfig
 import tachiyomi.core.common.preference.Preference
@@ -261,8 +262,8 @@ class ReaderPreferences(
     /** Percentage of how much the background of the translations covers the page */
     val translationOpacity: Preference<Int> = preferenceStore.getInt("reader_translation_opacity", 100)
 
-    val translationBlackBackground: Preference<Boolean> =
-        preferenceStore.getBoolean("reader_translation_black_background", false)
+    val translationBackground: Preference<TranslationBackground> =
+        preferenceStore.getEnum("reader_translation_background", TranslationBackground.PAGE)
 
     /** Whether chapters in English are translated as soon as they are opened */
     val translateEnglish: Preference<Boolean> = preferenceStore.getBoolean("reader_translate_english", true)
