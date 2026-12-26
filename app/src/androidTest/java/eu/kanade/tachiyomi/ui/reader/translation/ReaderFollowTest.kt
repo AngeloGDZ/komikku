@@ -25,7 +25,6 @@ import okio.Buffer
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -168,6 +167,15 @@ class ReaderFollowTest {
         send(MotionEvent.ACTION_UP, x2, y2)
     }
 
+    private fun shownCount(controller: ReaderTranslationController) =
+        onMain { controller.drawnLabels.count { it.isShown } }
+
+    private fun tap(controller: ReaderTranslationController, index: Int) {
+        val source = onMain { controller.drawnLabels[index].source }
+        touch((source.left + source.right) / 2f, (source.top + source.bottom) / 2f)
+        Thread.sleep(600)
+    }
+
     private fun ReaderTranslationController.shownLabels() = frames.flatMap { labelsOf(it) }.map { it.original }
 
     private fun ReaderActivity.startTranslating() {
@@ -218,15 +226,27 @@ class ReaderFollowTest {
         assertEquals(2, onMain { controller.drawnLabels.size })
 
         val label = onMain { controller.drawnLabels[0].box }
-        touch((label.left + label.right) / 2f, (label.top + label.bottom) / 2f)
+        assertEquals(0, shownCount(controller))
+        tap(controller, 0)
+        assertEquals(listOf(true, false), onMain { controller.drawnLabels.map { it.isShown } })
+        shot("one")
+        tap(controller, 0)
+        assertEquals(0, shownCount(controller))
+        // Holding a hidden one must not move it
+        hold = 600
+        touch(label.left + 60f, label.top + 60f, label.left + 90f, label.top + 460f, 20)
+        hold = 0
         Thread.sleep(800)
-        assertNotNull(onMain { controller.selected })
+        Log.i(TAG, "FOLLOW held hidden ${onMain { controller.drawnLabels[0].box }}")
+        assertTrue(onMain { controller.drawnLabels.none { it.label.movedTo != null } })
+        shot("held")
+        tap(controller, 0)
+        tap(controller, 1)
+        assertEquals(2, shownCount(controller))
         assertEquals(first, onMain { controller.frames.single().key })
         onMain { Injekt.get<ReaderPreferences>().translationBackground.set(TranslationBackground.BLACK) }
         Thread.sleep(500)
         shot("black")
-        onMain { controller.closePanel() }
-        Thread.sleep(300)
 
         val other = onMain { controller.drawnLabels[1].box }
         hold = 600
@@ -347,6 +367,9 @@ class ReaderFollowTest {
             waitFor("page is shown") { activity.findViewByFrames() }
             waitFor("parallel first page", 60) { controller.shownLabels().size == 2 }
             Thread.sleep(500)
+            tap(controller, 0)
+            tap(controller, 1)
+            assertEquals(2, shownCount(controller))
             shot("bubble")
             onMain {
                 val page = controller.frames.single()
