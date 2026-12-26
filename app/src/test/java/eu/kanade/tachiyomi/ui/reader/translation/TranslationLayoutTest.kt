@@ -36,7 +36,7 @@ class TranslationLayoutTest {
     fun `fixes digits read inside words`() {
         val region = region("en", line("NOT A PR0BLEM", 0, 0, 100, 20), line("THAT ONLy", 0, 22, 100, 42))
         assertEquals("Not a problem that only", TranslationLayout.textOf(region, "en"))
-        assertEquals("In 2015", TranslationLayout.fixLookalikes("In 2015"))
+        assertEquals("In 2015 toO late", TranslationLayout.fixLookalikes("In 2015 to0 late"))
     }
 
     @Test

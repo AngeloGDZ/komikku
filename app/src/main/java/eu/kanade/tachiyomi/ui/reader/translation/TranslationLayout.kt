@@ -46,7 +46,7 @@ object TranslationLayout {
     private const val MAX_THICKNESS_RATIO = 1.6f
     private const val UPPERCASE_RATIO = 0.5f
     private val unspacedLanguages = setOf("ja", "zh")
-    private val digitsInWord = Regex("(?<=\\p{L})[01568](?=\\p{L})")
+    private val digitsInWord = Regex("(?<=\\p{L})[01568](?=\\p{L})|(?<=\\p{L}{2})0\\b")
     private val lookalikes = mapOf("0" to "O", "1" to "I", "5" to "S", "6" to "G", "8" to "B")
 
     fun regionOf(lines: List<TextLine>, language: String): TextRegion? {

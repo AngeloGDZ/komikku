@@ -46,7 +46,7 @@ data class PageTranslation(
     fun isMissing(page: TextBox, screen: TextBox): Boolean {
         val visible = visible(page, screen) ?: return false
         if (visible.width.toLong() * visible.height < screen.width.toLong() * screen.height * MIN_VISIBLE) return false
-        val area = PageBox.of(visible, page)
+        val area = PageBox.of(withoutCutEdges(visible, page, screen), page)
         var missing = 0
         repeat(SAMPLES) { row ->
             repeat(SAMPLES) { column ->
@@ -61,14 +61,7 @@ data class PageTranslation(
     /** Adds the [regions] found while the page was at [page]. Those that were known already stay as they are. */
     fun plus(regions: List<TranslatedRegion>, page: TextBox, screen: TextBox, provisional: Boolean): PageTranslation {
         val visible = visible(page, screen) ?: return this
-        // Bubbles may be cut where the page goes on outside the screen, so those edges are left for later
-        fun inset(ratio: Float) = TextBox(
-            visible.left + if (page.left < screen.left) (screen.width * ratio).toInt() else 0,
-            visible.top + if (page.top < screen.top) (screen.height * ratio).toInt() else 0,
-            visible.right - if (page.right > screen.right) (screen.width * ratio).toInt() else 0,
-            visible.bottom - if (page.bottom > screen.bottom) (screen.height * ratio).toInt() else 0,
-        )
-        val whole = inset(CUT_EDGE)
+        val whole = withoutCutEdges(visible, page, screen)
         val known = labels.map { it.source.on(page) }
         val added = regions.filter { region ->
             val box = region.source
@@ -83,7 +76,7 @@ data class PageTranslation(
         }
         return PageTranslation(
             labels = labels + added.map { PageLabel(it.original, it.translated, PageBox.of(it.source, page)) },
-            covered = covered + PageBox.of(inset(COVERED_EDGE), page),
+            covered = covered + PageBox.of(whole, page),
             provisional = this.provisional || provisional,
         )
     }
@@ -95,11 +88,22 @@ data class PageTranslation(
 
     companion object {
         private const val SAMPLES = 10
-        private const val MAX_MISSING = 0.15f
+        private const val MAX_MISSING = 0.1f
         private const val MIN_VISIBLE = 0.04f
-        private const val CUT_EDGE = 0.01f
-        private const val COVERED_EDGE = 0.06f
+        private const val CUT_EDGE = 0.06f
         private const val SAME_OVERLAP = 0.3f
+
+        /** Bubbles may be cut where the page goes on outside the [screen], so those edges are left for later. */
+        private fun withoutCutEdges(visible: TextBox, page: TextBox, screen: TextBox): TextBox {
+            val x = (min(visible.width, screen.width) * CUT_EDGE).toInt()
+            val y = (min(visible.height, screen.height) * CUT_EDGE).toInt()
+            return TextBox(
+                visible.left + if (page.left < screen.left) x else 0,
+                visible.top + if (page.top < screen.top) y else 0,
+                visible.right - if (page.right > screen.right) x else 0,
+                visible.bottom - if (page.bottom > screen.bottom) y else 0,
+            )
+        }
 
         private fun visible(page: TextBox, screen: TextBox): TextBox? {
             val box = TextBox(
