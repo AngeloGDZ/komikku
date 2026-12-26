@@ -1,0 +1,126 @@
+package eu.kanade.tachiyomi.ui.reader.translation
+
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+
+class GeminiTranslatorTest {
+
+    private val requests = mutableListOf<Request>()
+    private val texts = listOf(
+        PageText("At this rate", TextBox(100, 200, 300, 400)),
+        PageText("Pr0blfm", TextBox(500, 200, 700, 400)),
+    )
+
+    private fun translator(answer: (Request) -> Pair<Int, String>) = GeminiTranslator(
+        OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                requests += chain.request()
+                val (code, body) = answer(chain.request())
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(code)
+                    .message("")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build(),
+    )
+
+    private fun answer(page: String) = 200 to buildJsonObject {
+        putJsonArray("candidates") {
+            add(
+                buildJsonObject {
+                    put("finishReason", "STOP")
+                    putJsonObject("content") {
+                        put(
+                            "parts",
+                            buildJsonArray {
+                                add(
+                                    buildJsonObject {
+                                        put("text", "thinking")
+                                        put("thought", true)
+                                    },
+                                )
+                                add(buildJsonObject { put("text", page) })
+                            },
+                        )
+                    }
+                },
+            )
+        }
+    }.toString()
+
+    private suspend fun GeminiTranslator.run() =
+        translate(byteArrayOf(1, 2, 3), 1000, 2000, texts, "en", "es", "secret")
+
+    private val page = """{"bubbles":[
+        {"id":0,"box_2d":[0,0,9,9],"original":"At this rate","translation":"A este paso"},
+        {"id":1,"box_2d":[0,0,9,9],"original":"Problem","translation":"Problema"},
+        {"id":-1,"box_2d":[500,100,600,300],"original":"Ngh","translation":"Ugh"},
+        {"id":-1,"box_2d":[100,100,200,300],"original":"At this rate","translation":"Repetido"},
+        {"id":-1,"box_2d":[900,100,950,300],"original":"12","translation":""}
+    ]}"""
+
+    @Test
+    fun `corrects, places and completes the texts`() = runTest {
+        val translator = translator { answer(page) }
+        val expected = listOf(
+            TranslatedRegion("At this rate", "A este paso", texts[0].source),
+            TranslatedRegion("Problem", "Problema", texts[1].source),
+            TranslatedRegion("Ngh", "Ugh", TextBox(100, 1000, 300, 1200)),
+        )
+        assertEquals(expected, translator.run())
+        assertEquals(expected, translator.run())
+
+        val request = requests.single()
+        assertEquals("secret", request.header("x-goog-api-key"))
+        val body = Json.parseToJsonElement(Buffer().also { request.body!!.writeTo(it) }.readUtf8()).jsonObject
+        val parts = body.getValue("contents").jsonArray[0].jsonObject.getValue("parts").jsonArray
+        assertEquals("AQID", parts[0].jsonObject.getValue("inlineData").jsonObject.getValue("data").jsonPrimitive.content)
+        assertEquals(
+            """Texts found by OCR:
+[{"id":0,"box_2d":[100,100,200,300],"text":"At this rate"},{"id":1,"box_2d":[100,500,200,700],"text":"Pr0blfm"}]""",
+            parts[1].jsonObject.getValue("text").jsonPrimitive.content,
+        )
+    }
+
+    @Test
+    fun `uses the other model when one is out of requests`() = runTest {
+        val translator = translator { if ("3.8" in it.url.toString()) 429 to "{}" else answer(page) }
+        assertEquals(3, translator.run().size)
+        assertEquals(2, requests.size)
+    }
+
+    @Test
+    fun `tells a rejected key and a blocked page apart`() = runTest {
+        val badKey = """{"error":{"code":400,"message":"API key not valid. Please pass a valid API key."}}"""
+        val rejected = assertThrows<GeminiException> { translator { 400 to badKey }.run() }
+        assertEquals(400, rejected.code)
+        assertEquals("API key not valid. Please pass a valid API key.", rejected.message)
+
+        val blocked = assertThrows<GeminiException> {
+            translator { 200 to """{"promptFeedback":{"blockReason":"PROHIBITED_CONTENT"}}""" }.run()
+        }
+        assertEquals(GeminiTranslator.BLOCKED, blocked.code)
+        assertEquals("PROHIBITED_CONTENT", blocked.message)
+    }
+}

@@ -12,6 +12,7 @@ import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences.Companion.zoomWideImagesAllowedList
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences.WebtoonScaleType
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
+import eu.kanade.tachiyomi.ui.reader.translation.TranslationEngine
 import eu.kanade.tachiyomi.ui.reader.viewer.pager.PagerConfig
 import eu.kanade.tachiyomi.util.system.hasDisplayCutout
 import kotlinx.collections.immutable.persistentListOf
@@ -617,24 +618,35 @@ object SettingsReaderScreen : SearchableSettings {
     // KMK -->
     @Composable
     private fun getTranslationGroup(readerPreferences: ReaderPreferences): Preference.PreferenceGroup {
-        val key by readerPreferences.deepLKey.collectAsState()
+        val geminiKey by readerPreferences.geminiKey.collectAsState()
+        val deepLKey by readerPreferences.deepLKey.collectAsState()
+
+        // The keys themselves stay out of sight
+        @Composable
+        fun keySummary(key: String) =
+            stringResource(if (key.isBlank()) KMR.strings.pref_translation_key_missing else KMR.strings.pref_translation_key_saved)
+
         return Preference.PreferenceGroup(
             title = stringResource(KMR.strings.pref_category_reader_translation),
             preferenceItems = persistentListOf(
+                Preference.PreferenceItem.ListPreference(
+                    preference = readerPreferences.translationEngine,
+                    entries = TranslationEngine.entries
+                        .associateWith { stringResource(it.titleRes) }
+                        .toImmutableMap(),
+                    title = stringResource(KMR.strings.pref_translation_engine),
+                ),
+                Preference.PreferenceItem.EditTextPreference(
+                    preference = readerPreferences.geminiKey,
+                    title = stringResource(KMR.strings.pref_gemini_key),
+                    subtitle = keySummary(geminiKey),
+                ),
                 Preference.PreferenceItem.EditTextPreference(
                     preference = readerPreferences.deepLKey,
                     title = stringResource(KMR.strings.pref_deepl_key),
-                    // The key itself stays out of sight
-                    subtitle = stringResource(
-                        if (key.isBlank()) KMR.strings.pref_deepl_key_missing else KMR.strings.pref_deepl_key_saved,
-                    ),
+                    subtitle = keySummary(deepLKey),
                 ),
-                Preference.PreferenceItem.SwitchPreference(
-                    preference = readerPreferences.useDeepL,
-                    title = stringResource(KMR.strings.pref_use_deepl),
-                    subtitle = stringResource(KMR.strings.pref_use_deepl_summary),
-                    enabled = key.isNotBlank(),
-                ),
+                Preference.PreferenceItem.InfoPreference(stringResource(KMR.strings.pref_translation_info)),
             ),
         )
     }

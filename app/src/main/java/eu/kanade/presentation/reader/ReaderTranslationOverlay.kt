@@ -52,6 +52,7 @@ import eu.kanade.tachiyomi.ui.reader.translation.ReaderTranslationState
 import eu.kanade.tachiyomi.ui.reader.translation.TextBox
 import eu.kanade.tachiyomi.ui.reader.translation.TranslatedRegion
 import eu.kanade.tachiyomi.ui.reader.translation.TranslationLayout
+import eu.kanade.tachiyomi.ui.reader.translation.TranslationNotice
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.kmk.KMR
 import tachiyomi.presentation.core.i18n.stringResource
@@ -147,7 +148,10 @@ private fun StatusContent(
 ) {
     val textModifier = Modifier.padding(top = 8.dp)
     when (state) {
-        ReaderTranslationState.Working, ReaderTranslationState.Downloading -> Row(
+        ReaderTranslationState.Working,
+        ReaderTranslationState.Translating,
+        ReaderTranslationState.Downloading,
+        -> Row(
             modifier = textModifier,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -155,10 +159,10 @@ private fun StatusContent(
             CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
             Text(
                 text = stringResource(
-                    if (state == ReaderTranslationState.Downloading) {
-                        KMR.strings.reader_translate_downloading
-                    } else {
-                        KMR.strings.reader_translate_working
+                    when (state) {
+                        ReaderTranslationState.Downloading -> KMR.strings.reader_translate_downloading
+                        ReaderTranslationState.Translating -> KMR.strings.reader_translate_translating
+                        else -> KMR.strings.reader_translate_working
                     },
                 ),
             )
@@ -167,7 +171,7 @@ private fun StatusContent(
             modifier = textModifier,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            state.notice?.let { Text(text = stringResource(it)) }
+            state.notice?.let { Notice(it) }
             Text(text = stringResource(KMR.strings.reader_translate_models_needed))
             Button(onClick = onDownload) {
                 Text(text = stringResource(MR.strings.action_download))
@@ -195,23 +199,31 @@ private fun StatusContent(
             }
         } else {
             Column(modifier = textModifier) {
-                state.notice?.let {
-                    Text(text = stringResource(it), style = MaterialTheme.typography.bodySmall)
-                }
+                state.notice?.let { Notice(it) }
                 Text(
-                    text = stringResource(
-                        if (state.byDeepL) {
-                            KMR.strings.reader_translate_by_deepl
-                        } else {
-                            KMR.strings.reader_translate_by_device
-                        },
-                    ),
+                    text = stringResource(KMR.strings.reader_translate_by, stringResource(state.engine.titleRes)),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
         ReaderTranslationState.Capturing -> Unit
+    }
+}
+
+@Composable
+private fun Notice(notice: TranslationNotice) {
+    Text(
+        text = stringResource(notice.text, stringResource(notice.engine.titleRes)),
+        style = MaterialTheme.typography.bodyMedium,
+    )
+    notice.detail?.let {
+        Text(
+            text = it,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 3,
+        )
     }
 }
 
