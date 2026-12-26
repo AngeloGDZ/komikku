@@ -541,8 +541,8 @@ class ReaderTranslationController(
     private fun postponeAgain(keys: List<PageKey>): Boolean {
         if (!isOnline()) return false
         val again = keys.filter { (it in postponed || pages[it]?.provisional == true) && it !in retried }
-        retried += again
-        postponed -= again.toSet()
+        retried.addAll(again)
+        postponed.removeAll(again.toSet())
         again.forEach(::redoIfProvisional)
         return again.isNotEmpty()
     }
