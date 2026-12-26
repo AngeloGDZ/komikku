@@ -95,8 +95,10 @@ object TranslationLayout {
 
     /** Names and sound effects come back unchanged, a label would only cover the art. */
     fun labelsOf(texts: List<PageText>, translations: List<String>): List<TranslatedRegion> =
-        texts.zip(translations) { text, translation -> TranslatedRegion(text.text, translation.trim(), text.source) }
-            .filterNot { it.translated.isEmpty() || it.translated.equals(it.original, ignoreCase = true) }
+        useful(texts.zip(translations) { text, translation -> TranslatedRegion(text.text, translation.trim(), text.source) })
+
+    fun useful(regions: List<TranslatedRegion>): List<TranslatedRegion> =
+        regions.filterNot { it.translated.isEmpty() || it.translated.equals(it.original, ignoreCase = true) }
 
     /** Text of the region in reading order, ready for the translator, or null if it isn't worth translating. */
     fun textOf(region: TextRegion, language: String): String? {

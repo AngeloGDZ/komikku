@@ -4,6 +4,7 @@ import android.os.Build
 import androidx.compose.ui.graphics.BlendMode
 import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
 import dev.icerock.moko.resources.StringResource
+import eu.kanade.tachiyomi.ui.reader.translation.TranslationEngine
 import eu.kanade.tachiyomi.ui.reader.viewer.pager.PagerConfig
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
@@ -255,7 +256,10 @@ class ReaderPreferences(
     /** Private, so that backups leave it out unless the user asks for them */
     val deepLKey: Preference<String> = preferenceStore.getString(Preference.privateKey("reader_deepl_key"), "")
 
-    val useDeepL: Preference<Boolean> = preferenceStore.getBoolean("reader_use_deepl", true)
+    val geminiKey: Preference<String> = preferenceStore.getString(Preference.privateKey("reader_gemini_key"), "")
+
+    val translationEngine: Preference<TranslationEngine> =
+        preferenceStore.getEnum("reader_translation_engine", TranslationEngine.GEMINI)
     // KMK <--
 
     enum class FlashColor {
