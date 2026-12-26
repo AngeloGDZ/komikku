@@ -217,6 +217,7 @@ class ReaderFollowTest {
         }
         Log.i(TAG, "FOLLOW strip labels $seen")
         assertEquals(6, seen.size)
+        assertTrue(seen.any { it.startsWith("See you tomorrow") })
         onMain { activity.finish() }
     }
 
