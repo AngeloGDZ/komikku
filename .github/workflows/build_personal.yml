@@ -7,8 +7,9 @@ on:
       - personal
   workflow_dispatch:
 
+# To publish the release
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -29,12 +30,16 @@ jobs:
 
       # Android only updates an app signed with the same key. Without the secret each build gets a new one.
       - name: Restore signing key
+        id: key
         env:
           KEYSTORE: ${{ secrets.PERSONAL_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$KEYSTORE" ]; then
             mkdir -p ~/.android
-            echo "$KEYSTORE" | base64 -d > ~/.android/debug.keystore
+            echo "$KEYSTORE" | tr -d '[:space:]' | base64 -d > ~/.android/debug.keystore
+            # Better to stop here than to publish an APK that can't be installed over the previous one
+            keytool -list -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey
+            echo "fixed=true" >> "$GITHUB_OUTPUT"
           else
             echo "::warning::PERSONAL_KEYSTORE_BASE64 is not set, this APK can't update a previous one"
           fi
@@ -72,3 +77,21 @@ jobs:
 
       - name: Run translation tests
         run: ./gradlew :app:testDebugUnitTest --tests 'eu.kanade.tachiyomi.ui.reader.translation.*'
+
+      # Obtainium gets the updates from here. The tag is the name of the version, so it knows which one is installed.
+      - name: Publish release
+        if: steps.key.outputs.fixed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          folder=app/build/outputs/apk/personal
+          version=$(jq -r '.elements[0].versionName' "$folder/output-metadata.json")
+          [[ "$version" == *-personal.* ]] || { echo "::error::Unexpected version $version"; exit 1; }
+          if gh release view "$version" > /dev/null 2>&1; then
+            echo "::notice::$version is already published, change its number to publish another one"
+            exit 0
+          fi
+          cp "$folder/app-arm64-v8a-personal.apk" "komikku-personal-$version-arm64-v8a.apk"
+          gh release create "$version" "komikku-personal-$version-arm64-v8a.apk" \
+            --target "$GITHUB_SHA" --title "Komikku Personal $version" --notes "$(git log -1 --format=%B)" --latest
